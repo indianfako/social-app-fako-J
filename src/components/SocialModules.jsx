@@ -2,21 +2,17 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Users, Bookmark, Video, Store, Calendar, Flag, MapPin, Search,
-  Send, Radio, Plus, Check, X, Trash2, UserPlus, LogOut
+  Send, Radio, Plus, Check, X, Trash2, UserPlus, LogOut, Upload
 } from 'lucide-react';
 import { base44 } from '@/api/base44Client';
 import { useAuth } from '@/lib/AuthContext';
+import { parseExternalMediaUrl } from '@/utils/mediaUrl';
 import { format } from 'date-fns';
 import { sk } from 'date-fns/locale';
 
 function normalizeVideoEmbed(url) {
-  const trimmed = String(url || '').trim();
-  if (!trimmed) return '';
-  const ytMatch = trimmed.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/)([A-Za-z0-9_-]{6,})/);
-  if (ytMatch) return `https://www.youtube.com/embed/${ytMatch[1]}`;
-  const vimeoMatch = trimmed.match(/vimeo\.com\/(\d+)/);
-  if (vimeoMatch) return `https://player.vimeo.com/video/${vimeoMatch[1]}`;
-  return trimmed;
+  const parsed = parseExternalMediaUrl(url, typeof window !== 'undefined' ? window.location.origin : '');
+  return parsed.embedUrl || String(url || '').trim();
 }
 
 export const FriendsModule = () => {
@@ -56,11 +52,13 @@ export const FriendsModule = () => {
   });
 
   const myEmail = (user?.email || '').toLowerCase();
+  const getFromUserId = (r) => r.created_by_id || r.from_user_id;
+  const getFromEmail = (r) => r.created_by || r.from_email || '';
   const incoming = requests.filter(
-    (r) => r.status === 'pending' && (r.to_email?.toLowerCase() === myEmail || r.from_user_id !== user?.id)
+    (r) => r.status === 'pending' && (r.to_email?.toLowerCase() === myEmail || getFromUserId(r) !== user?.id)
   );
   const outgoing = requests.filter(
-    (r) => r.status === 'pending' && r.from_user_id === user?.id
+    (r) => r.status === 'pending' && getFromUserId(r) === user?.id
   );
   const friends = requests.filter((r) => r.status === 'accepted');
 
@@ -124,8 +122,8 @@ export const FriendsModule = () => {
                 {incoming.filter(matches).map((req) => (
                   <div key={req.id} className="bg-[#242526] rounded-xl p-4 flex items-center justify-between gap-3">
                     <div className="min-w-0">
-                      <h4 className="text-[#E4E6EB] font-bold truncate">{req.from_name || req.from_email}</h4>
-                      <p className="text-[#B0B3B8] text-xs truncate">{req.from_email}</p>
+                      <h4 className="text-[#E4E6EB] font-bold truncate">{req.from_name || getFromEmail(req)}</h4>
+                      <p className="text-[#B0B3B8] text-xs truncate">{getFromEmail(req)}</p>
                     </div>
                     <div className="flex gap-2">
                       <button
@@ -158,8 +156,9 @@ export const FriendsModule = () => {
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {friends.filter(matches).map((f) => {
-                  const displayName = f.from_user_id === user?.id ? f.to_email : (f.from_name || f.from_email);
-                  const displayEmail = f.from_user_id === user?.id ? f.to_email : f.from_email;
+                  const isOutgoing = getFromUserId(f) === user?.id;
+                  const displayName = isOutgoing ? f.to_email : (f.from_name || getFromEmail(f));
+                  const displayEmail = isOutgoing ? f.to_email : getFromEmail(f);
                   return (
                     <div key={f.id} className="bg-[#242526] rounded-xl p-4 flex items-center justify-between gap-3">
                       <div className="flex items-center gap-3 min-w-0">
@@ -222,24 +221,29 @@ export const GroupsModule = () => {
     queryFn: () => base44.entities.Group.list('-created_date', 50),
   });
 
-  const { data: memberships = [] } = useQuery({
+  const { data: rawMemberships = [] } = useQuery({
     queryKey: ['group-memberships', user?.id],
-    queryFn: () => base44.entities.SocialMembership.filter({ type: 'group', user_id: user?.id }, '-created_date', 100),
+    queryFn: () => base44.entities.SocialMembership.filter({ target_type: 'group' }, '-created_date', 100),
     enabled: Boolean(user?.id),
   });
+
+  const memberships = rawMemberships.filter((m) => !m.created_by_id || m.created_by_id === user?.id);
+  const groupMemberCounts = rawMemberships.reduce((acc, m) => {
+    const gid = m.target_id || m.group_id;
+    if (gid) acc[gid] = (acc[gid] || 0) + 1;
+    return acc;
+  }, {});
 
   const createGroupMutation = useMutation({
     mutationFn: async () => {
       const created = await base44.entities.Group.create({
         name: name.trim(),
         description: description.trim(),
-        members_count: 1,
-        created_by_id: user?.id,
+        category: 'Komunita',
       });
       await base44.entities.SocialMembership.create({
-        group_id: created.id,
-        user_id: user?.id,
-        type: 'group',
+        target_id: created.id,
+        target_type: 'group',
       });
       return created;
     },
@@ -256,17 +260,10 @@ export const GroupsModule = () => {
     mutationFn: async ({ group, membership }) => {
       if (membership) {
         await base44.entities.SocialMembership.delete(membership.id);
-        await base44.entities.Group.update(group.id, {
-          members_count: Math.max(0, (group.members_count || 1) - 1),
-        });
       } else {
         await base44.entities.SocialMembership.create({
-          group_id: group.id,
-          user_id: user?.id,
-          type: 'group',
-        });
-        await base44.entities.Group.update(group.id, {
-          members_count: (group.members_count || 0) + 1,
+          target_id: group.id,
+          target_type: 'group',
         });
       }
     },
@@ -276,7 +273,7 @@ export const GroupsModule = () => {
     },
   });
 
-  const membershipByGroup = new Map(memberships.map((m) => [m.group_id, m]));
+  const membershipByGroup = new Map(memberships.map((m) => [m.target_id || m.group_id, m]));
   const visibleGroups = groups.filter((g) => {
     if (tab === 'mine') return membershipByGroup.has(g.id);
     if (tab === 'discover') return !membershipByGroup.has(g.id);
@@ -366,6 +363,7 @@ export const GroupsModule = () => {
           {visibleGroups.map((group) => {
             const membership = membershipByGroup.get(group.id);
             const isMember = Boolean(membership);
+            const memberCount = Math.max(group.members_count || 0, groupMemberCounts[group.id] || 0);
             return (
               <div key={group.id} className="bg-[#242526] p-4 rounded-xl flex gap-4 items-center">
                 <div className="w-16 h-16 rounded-xl bg-neutral-700 flex-shrink-0 overflow-hidden flex items-center justify-center">
@@ -378,7 +376,7 @@ export const GroupsModule = () => {
                 <div className="flex-1 min-w-0">
                   <h3 className="text-[#E4E6EB] font-bold truncate">{group.name}</h3>
                   {group.description && <p className="text-[#B0B3B8] text-xs line-clamp-1 mt-0.5">{group.description}</p>}
-                  <p className="text-[#B0B3B8] text-xs mt-1">{group.members_count || 0} členov</p>
+                  <p className="text-[#B0B3B8] text-xs mt-1">{memberCount} členov</p>
                 </div>
                 <button
                   onClick={() => toggleMembershipMutation.mutate({ group, membership })}
@@ -407,11 +405,35 @@ export const VideoModule = () => {
   const [title, setTitle] = useState('');
   const [videoUrl, setVideoUrl] = useState('');
   const [videoCat, setVideoCat] = useState('music');
+  const [isUploadingFile, setIsUploadingFile] = useState(false);
+  const [uploadError, setUploadError] = useState('');
+  const videoFileRef = useRef(null);
 
   const { data: videos = [], isLoading } = useQuery({
     queryKey: ['video-posts'],
     queryFn: () => base44.entities.VideoPost.list('-created_date', 50),
   });
+
+  const handleLocalVideoUpload = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setIsUploadingFile(true);
+    setUploadError('');
+    try {
+      const { file_url } = await base44.integrations.Core.UploadFile({ file });
+      if (file_url) {
+        setVideoUrl(file_url);
+        if (!title.trim()) {
+          setTitle(file.name.replace(/\.[^.]+$/, ''));
+        }
+      }
+    } catch (err) {
+      console.error('Video upload failed:', err);
+      setUploadError('Nepodarilo sa nahrať video zo zariadenia.');
+    }
+    setIsUploadingFile(false);
+  };
 
   const createVideoMutation = useMutation({
     mutationFn: () =>
@@ -425,8 +447,12 @@ export const VideoModule = () => {
     onSuccess: () => {
       setTitle('');
       setVideoUrl('');
+      setUploadError('');
       setShowUpload(false);
       queryClient.invalidateQueries({ queryKey: ['video-posts'] });
+    },
+    onError: () => {
+      setUploadError('Nepodarilo sa uložiť video.');
     },
   });
 
@@ -462,14 +488,35 @@ export const VideoModule = () => {
             className="w-full bg-[#3A3B3C] rounded-lg px-3 py-2 text-sm text-[#E4E6EB] outline-none"
             required
           />
-          <input
-            type="url"
-            value={videoUrl}
-            onChange={(e) => setVideoUrl(e.target.value)}
-            placeholder="URL videa (MP4, YouTube alebo Vimeo)..."
-            className="w-full bg-[#3A3B3C] rounded-lg px-3 py-2 text-sm text-[#E4E6EB] outline-none"
-            required
-          />
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="text"
+              value={videoUrl}
+              onChange={(e) => setVideoUrl(e.target.value)}
+              placeholder="URL videa (YouTube, Shorts, Vimeo, TikTok, MP4)..."
+              className="flex-1 bg-[#3A3B3C] rounded-lg px-3 py-2 text-sm text-[#E4E6EB] outline-none"
+              required
+            />
+            <input
+              ref={videoFileRef}
+              type="file"
+              accept="video/*"
+              onChange={handleLocalVideoUpload}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={() => videoFileRef.current?.click()}
+              disabled={isUploadingFile}
+              className="bg-[#3A3B3C] hover:bg-[#4E4F50] text-cyan-400 text-xs font-medium px-3 py-2 rounded-lg flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+            >
+              <Upload size={14} />
+              {isUploadingFile ? 'Nahrávam...' : 'Vybrať zo zariadenia'}
+            </button>
+          </div>
+          {uploadError && (
+            <p className="text-xs text-red-400">{uploadError}</p>
+          )}
           <div className="flex items-center justify-between gap-3">
             <select
               value={videoCat}
@@ -487,8 +534,8 @@ export const VideoModule = () => {
               </button>
               <button
                 type="submit"
-                disabled={createVideoMutation.isPending}
-                className="bg-cyan-600 hover:bg-cyan-500 text-white text-sm font-medium px-4 py-1.5 rounded-lg"
+                disabled={createVideoMutation.isPending || isUploadingFile}
+                className="bg-cyan-600 hover:bg-cyan-500 text-white text-sm font-medium px-4 py-1.5 rounded-lg disabled:opacity-50"
               >
                 Pridať video
               </button>
@@ -527,20 +574,30 @@ export const VideoModule = () => {
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           {filtered.map((vid) => {
-            const isEmbed = vid.video_url?.includes('youtube.com/embed') || vid.video_url?.includes('player.vimeo.com');
+            const parsedVid = parseExternalMediaUrl(
+              vid.video_url,
+              typeof window !== 'undefined' ? window.location.origin : ''
+            );
+            const isEmbed =
+              parsedVid.isEmbed ||
+              vid.video_url?.includes('youtube.com/embed') ||
+              vid.video_url?.includes('youtube-nocookie.com/embed') ||
+              vid.video_url?.includes('player.vimeo.com') ||
+              vid.video_url?.includes('tiktok.com/embed');
+            const playbackUrl = parsedVid.isEmbed ? parsedVid.embedUrl : vid.video_url;
             return (
               <div key={vid.id} className="bg-[#242526] rounded-xl overflow-hidden shadow-sm">
                 <div className="aspect-video bg-black relative">
                   {isEmbed ? (
                     <iframe
-                      src={vid.video_url}
+                      src={playbackUrl}
                       title={vid.title}
                       className="w-full h-full border-0"
                       allowFullScreen
                       allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                     />
                   ) : (
-                    <video src={vid.video_url} controls className="w-full h-full object-contain" />
+                    <video src={playbackUrl} controls playsInline className="w-full h-full object-contain" />
                   )}
                 </div>
                 <div className="p-3 flex gap-3 items-center">
@@ -568,18 +625,28 @@ export const SavedModule = () => {
   const queryClient = useQueryClient();
   const [filterCat, setFilterCat] = useState('all');
 
-  const { data: items = [], isLoading } = useQuery({
+  const { data: rawItems = [], isLoading } = useQuery({
     queryKey: ['saved-items', user?.id],
-    queryFn: () => base44.entities.SavedItem.filter({ user_id: user?.id }, '-created_date', 100),
+    queryFn: () => base44.entities.SavedItem.list('-created_date', 100),
     enabled: Boolean(user?.id),
   });
+
+  const items = rawItems.filter((item) => !item.created_by_id || item.created_by_id === user?.id);
 
   const removeMutation = useMutation({
     mutationFn: (id) => base44.entities.SavedItem.delete(id),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['saved-items', user?.id] }),
   });
 
-  const filtered = items.filter((item) => filterCat === 'all' || item.category === filterCat);
+  const inferCategory = (item) => {
+    if (item.category) return item.category;
+    const u = String(item.url || item.image_url || '').toLowerCase();
+    if (u.includes('youtube') || u.includes('vimeo') || u.endsWith('.mp4')) return 'video';
+    if (u.startsWith('http') && !item.image_url) return 'link';
+    return 'post';
+  };
+
+  const filtered = items.filter((item) => filterCat === 'all' || inferCategory(item) === filterCat);
 
   return (
     <div className="space-y-4">
@@ -658,11 +725,18 @@ export const PagesModule = () => {
     queryFn: () => base44.entities.SocialPage.list('-created_date', 50),
   });
 
-  const { data: follows = [] } = useQuery({
+  const { data: rawFollows = [] } = useQuery({
     queryKey: ['page-follows', user?.id],
-    queryFn: () => base44.entities.SocialMembership.filter({ type: 'page', user_id: user?.id }, '-created_date', 100),
+    queryFn: () => base44.entities.SocialMembership.filter({ target_type: 'page' }, '-created_date', 100),
     enabled: Boolean(user?.id),
   });
+
+  const follows = rawFollows.filter((f) => !f.created_by_id || f.created_by_id === user?.id);
+  const pageFollowerCounts = rawFollows.reduce((acc, f) => {
+    const pid = f.target_id || f.page_id;
+    if (pid) acc[pid] = (acc[pid] || 0) + 1;
+    return acc;
+  }, {});
 
   const createPageMutation = useMutation({
     mutationFn: () =>
@@ -670,8 +744,6 @@ export const PagesModule = () => {
         name: name.trim(),
         category: category.trim() || 'Komunita',
         description: description.trim(),
-        followers_count: 1,
-        created_by_id: user?.id,
       }),
     onSuccess: () => {
       setName('');
@@ -685,17 +757,10 @@ export const PagesModule = () => {
     mutationFn: async ({ page, follow }) => {
       if (follow) {
         await base44.entities.SocialMembership.delete(follow.id);
-        await base44.entities.SocialPage.update(page.id, {
-          followers_count: Math.max(0, (page.followers_count || 1) - 1),
-        });
       } else {
         await base44.entities.SocialMembership.create({
-          page_id: page.id,
-          user_id: user?.id,
-          type: 'page',
-        });
-        await base44.entities.SocialPage.update(page.id, {
-          followers_count: (page.followers_count || 0) + 1,
+          target_id: page.id,
+          target_type: 'page',
         });
       }
     },
@@ -705,7 +770,7 @@ export const PagesModule = () => {
     },
   });
 
-  const followByPage = new Map(follows.map((f) => [f.page_id, f]));
+  const followByPage = new Map(follows.map((f) => [f.target_id || f.page_id, f]));
 
   return (
     <div className="space-y-4">
@@ -777,13 +842,14 @@ export const PagesModule = () => {
           {pages.map((page) => {
             const follow = followByPage.get(page.id);
             const isFollowing = Boolean(follow);
+            const followerCount = Math.max(page.followers_count || 0, pageFollowerCounts[page.id] || 0);
             return (
               <div key={page.id} className="bg-[#242526] rounded-xl p-4 flex items-center justify-between gap-4">
                 <div className="min-w-0">
                   <span className="text-[11px] uppercase tracking-wider text-cyan-400 font-semibold">{page.category || 'Stránka'}</span>
                   <h3 className="text-[#E4E6EB] font-bold truncate">{page.name}</h3>
                   {page.description && <p className="text-[#B0B3B8] text-xs line-clamp-2 mt-0.5">{page.description}</p>}
-                  <p className="text-[#B0B3B8] text-xs mt-1">{page.followers_count || 0} sledovateľov</p>
+                  <p className="text-[#B0B3B8] text-xs mt-1">{followerCount} sledovateľov</p>
                 </div>
                 <button
                   onClick={() => toggleFollowMutation.mutate({ page, follow })}
@@ -805,32 +871,125 @@ export const PagesModule = () => {
 };
 
 export const MarketplaceModule = () => {
-  const { data: items, isLoading } = useQuery({
+  const queryClient = useQueryClient();
+  const [search, setSearch] = useState('');
+  const [showCreate, setShowCreate] = useState(false);
+  const [title, setTitle] = useState('');
+  const [price, setPrice] = useState('');
+  const [location, setLocation] = useState('');
+
+  const { data: items = [], isLoading } = useQuery({
     queryKey: ['marketplace-items'],
-    queryFn: () => base44.entities.MarketplaceItem.filter({ status: 'AVAILABLE' }, '-created_date', 20)
+    queryFn: () => base44.entities.MarketplaceItem.filter({ status: 'AVAILABLE' }, '-created_date', 30)
   });
+
+  const createItemMutation = useMutation({
+    mutationFn: () =>
+      base44.entities.MarketplaceItem.create({
+        title: title.trim(),
+        price: Number(price) || 0,
+        currency: '€',
+        location: location.trim() || 'Slovensko',
+        status: 'AVAILABLE',
+      }),
+    onSuccess: () => {
+      setTitle('');
+      setPrice('');
+      setLocation('');
+      setShowCreate(false);
+      queryClient.invalidateQueries({ queryKey: ['marketplace-items'] });
+    },
+  });
+
+  const q = search.trim().toLowerCase();
+  const filteredItems = items.filter((item) =>
+    !q || item.title?.toLowerCase().includes(q) || item.location?.toLowerCase().includes(q)
+  );
 
   return (
     <div className="space-y-4">
-      <div className="bg-[#242526] rounded-xl p-4 flex items-center justify-between shadow-sm">
+      <div className="bg-[#242526] rounded-xl p-4 flex flex-wrap gap-3 items-center justify-between shadow-sm">
         <h2 className="text-xl font-bold text-[#E4E6EB] flex items-center gap-2">
           <Store className="text-cyan-500" /> Marketplace
         </h2>
-        <div className="bg-[#3A3B3C] rounded-full px-3 py-1.5 flex items-center gap-2">
-          <Search size={14} className="text-[#B0B3B8]" />
-          <input type="text" placeholder="Hľadať ponuky..." className="bg-transparent border-none outline-none text-sm text-[#E4E6EB] w-32" />
+        <div className="flex items-center gap-2">
+          <div className="bg-[#3A3B3C] rounded-full px-3 py-1.5 flex items-center gap-2">
+            <Search size={14} className="text-[#B0B3B8]" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Hľadať ponuky..."
+              className="bg-transparent border-none outline-none text-sm text-[#E4E6EB] w-32"
+            />
+          </div>
+          <button
+            onClick={() => setShowCreate((v) => !v)}
+            className="bg-cyan-600 hover:bg-cyan-500 text-white text-sm font-medium px-3 py-1.5 rounded-lg flex items-center gap-1"
+          >
+            <Plus size={15} /> Pridať ponuku
+          </button>
         </div>
       </div>
 
+      {showCreate && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (title.trim()) createItemMutation.mutate();
+          }}
+          className="bg-[#242526] rounded-xl p-4 space-y-3 border border-cyan-900/50"
+        >
+          <input
+            type="text"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="Názov položky..."
+            className="w-full bg-[#3A3B3C] rounded-lg px-3 py-2 text-sm text-[#E4E6EB] outline-none"
+            required
+          />
+          <div className="grid grid-cols-2 gap-3">
+            <input
+              type="number"
+              min="0"
+              value={price}
+              onChange={(e) => setPrice(e.target.value)}
+              placeholder="Cena (€)..."
+              className="bg-[#3A3B3C] rounded-lg px-3 py-2 text-sm text-[#E4E6EB] outline-none"
+              required
+            />
+            <input
+              type="text"
+              value={location}
+              onChange={(e) => setLocation(e.target.value)}
+              placeholder="Lokalita (napr. Košice)..."
+              className="bg-[#3A3B3C] rounded-lg px-3 py-2 text-sm text-[#E4E6EB] outline-none"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setShowCreate(false)} className="px-3 py-1.5 text-sm text-[#B0B3B8]">
+              Zrušiť
+            </button>
+            <button
+              type="submit"
+              disabled={!title.trim() || createItemMutation.isPending}
+              className="bg-cyan-600 hover:bg-cyan-500 text-white text-sm font-medium px-4 py-1.5 rounded-lg"
+            >
+              Zverejniť
+            </button>
+          </div>
+        </form>
+      )}
+
       {isLoading ? (
         <div className="text-center p-8 text-[#B0B3B8]">Načítavam ponuky...</div>
-      ) : items?.length === 0 ? (
+      ) : filteredItems.length === 0 ? (
         <div className="bg-[#242526] rounded-xl p-8 text-center text-[#E4E6EB]">
           <p className="text-[#B0B3B8]">Zatiaľ tu nie sú žiadne ponuky.</p>
         </div>
       ) : (
         <div className="grid grid-cols-2 gap-4">
-          {items?.map(item => (
+          {filteredItems.map(item => (
             <div key={item.id} className="bg-[#242526] rounded-xl overflow-hidden shadow-sm hover:shadow-md transition-shadow cursor-pointer">
               <div className="aspect-square bg-neutral-800 relative">
                 {item.image_url ? (
@@ -857,9 +1016,58 @@ export const MarketplaceModule = () => {
 };
 
 export const EventsModule = () => {
-  const { data: events, isLoading } = useQuery({
+  const { user } = useAuth();
+  const queryClient = useQueryClient();
+  const [showCreate, setShowCreate] = useState(false);
+  const [title, setTitle] = useState('');
+  const [date, setDate] = useState('');
+  const [location, setLocation] = useState('');
+
+  const { data: events = [], isLoading } = useQuery({
     queryKey: ['social-events'],
-    queryFn: () => base44.entities.SocialEvent.filter({}, 'date', 20)
+    queryFn: () => base44.entities.SocialEvent.filter({}, 'date', 30)
+  });
+
+  const { data: rawInterested = [] } = useQuery({
+    queryKey: ['event-interests', user?.id],
+    queryFn: () => base44.entities.SocialMembership.filter({ target_type: 'event' }, '-created_date', 100),
+    enabled: Boolean(user?.id),
+  });
+
+  const interestedMap = new Map(
+    rawInterested
+      .filter((m) => !m.created_by_id || m.created_by_id === user?.id)
+      .map((m) => [m.target_id, m])
+  );
+
+  const createEventMutation = useMutation({
+    mutationFn: () =>
+      base44.entities.SocialEvent.create({
+        title: title.trim(),
+        date: date ? new Date(date).toISOString() : new Date().toISOString(),
+        location: location.trim() || 'Online / Slovensko',
+      }),
+    onSuccess: () => {
+      setTitle('');
+      setDate('');
+      setLocation('');
+      setShowCreate(false);
+      queryClient.invalidateQueries({ queryKey: ['social-events'] });
+    },
+  });
+
+  const toggleInterestMutation = useMutation({
+    mutationFn: async ({ eventId, record }) => {
+      if (record) {
+        await base44.entities.SocialMembership.delete(record.id);
+      } else {
+        await base44.entities.SocialMembership.create({
+          target_id: eventId,
+          target_type: 'event',
+        });
+      }
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['event-interests', user?.id] }),
   });
 
   return (
@@ -868,33 +1076,92 @@ export const EventsModule = () => {
         <h2 className="text-xl font-bold text-[#E4E6EB] flex items-center gap-2">
           <Calendar className="text-cyan-500" /> Udalosti
         </h2>
-        <button className="bg-cyan-600 hover:bg-cyan-500 text-white text-sm font-medium px-4 py-1.5 rounded-lg transition-colors">
-          Vytvoriť
+        <button
+          onClick={() => setShowCreate((v) => !v)}
+          className="bg-cyan-600 hover:bg-cyan-500 text-white text-sm font-medium px-4 py-1.5 rounded-lg transition-colors flex items-center gap-1"
+        >
+          <Plus size={16} /> Vytvoriť
         </button>
       </div>
 
+      {showCreate && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (title.trim()) createEventMutation.mutate();
+          }}
+          className="bg-[#242526] rounded-xl p-4 space-y-3 border border-cyan-900/50"
+        >
+          <input
+            type="text"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="Názov udalosti..."
+            className="w-full bg-[#3A3B3C] rounded-lg px-3 py-2 text-sm text-[#E4E6EB] outline-none"
+            required
+          />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <input
+              type="datetime-local"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+              className="bg-[#3A3B3C] rounded-lg px-3 py-2 text-sm text-[#E4E6EB] outline-none"
+            />
+            <input
+              type="text"
+              value={location}
+              onChange={(e) => setLocation(e.target.value)}
+              placeholder="Miesto konania..."
+              className="bg-[#3A3B3C] rounded-lg px-3 py-2 text-sm text-[#E4E6EB] outline-none"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setShowCreate(false)} className="px-3 py-1.5 text-sm text-[#B0B3B8]">
+              Zrušiť
+            </button>
+            <button
+              type="submit"
+              disabled={!title.trim() || createEventMutation.isPending}
+              className="bg-cyan-600 hover:bg-cyan-500 text-white text-sm font-medium px-4 py-1.5 rounded-lg"
+            >
+              Uložiť udalosť
+            </button>
+          </div>
+        </form>
+      )}
+
       {isLoading ? (
         <div className="text-center p-8 text-[#B0B3B8]">Načítavam udalosti...</div>
-      ) : events?.length === 0 ? (
+      ) : events.length === 0 ? (
         <div className="bg-[#242526] rounded-xl p-8 text-center text-[#E4E6EB]">
           <p className="text-[#B0B3B8]">Zatiaľ žiadne nadchádzajúce udalosti.</p>
         </div>
       ) : (
         <div className="space-y-3">
-          {events?.map(event => {
-            const eventDate = new Date(event.date);
+          {events.map(event => {
+            const eventDate = event.date ? new Date(event.date) : new Date();
+            const safeDate = Number.isNaN(eventDate.getTime()) ? new Date() : eventDate;
+            const interestRecord = interestedMap.get(event.id);
+            const isInterested = Boolean(interestRecord);
             return (
-              <div key={event.id} className="bg-[#242526] rounded-xl p-4 flex gap-4 shadow-sm hover:bg-[#2A2B2C] transition-colors cursor-pointer">
+              <div key={event.id} className="bg-[#242526] rounded-xl p-4 flex gap-4 shadow-sm hover:bg-[#2A2B2C] transition-colors">
                 <div className="w-16 h-16 rounded-xl bg-cyan-900/30 border border-cyan-800 flex flex-col items-center justify-center flex-shrink-0">
-                  <span className="text-cyan-500 text-xs font-bold uppercase">{format(eventDate, 'MMM', { locale: sk })}</span>
-                  <span className="text-white text-xl font-bold">{format(eventDate, 'd')}</span>
+                  <span className="text-cyan-500 text-xs font-bold uppercase">{format(safeDate, 'MMM', { locale: sk })}</span>
+                  <span className="text-white text-xl font-bold">{format(safeDate, 'd')}</span>
                 </div>
                 <div className="flex-1">
                   <h3 className="text-[#E4E6EB] font-bold text-lg leading-tight">{event.title}</h3>
-                  <p className="text-[#B0B3B8] text-sm mt-1">{format(eventDate, 'EEEE, HH:mm', { locale: sk })} • {event.location}</p>
+                  <p className="text-[#B0B3B8] text-sm mt-1">{format(safeDate, 'EEEE, HH:mm', { locale: sk })} • {event.location}</p>
                   <div className="flex items-center gap-3 mt-3">
-                    <button className="bg-[#3A3B3C] hover:bg-[#4E4F50] text-[#E4E6EB] text-xs font-medium px-3 py-1.5 rounded-lg transition-colors">
-                      Mám záujem
+                    <button
+                      onClick={() => toggleInterestMutation.mutate({ eventId: event.id, record: interestRecord })}
+                      className={`text-xs font-medium px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1 ${
+                        isInterested
+                          ? 'bg-cyan-600 text-white'
+                          : 'bg-[#3A3B3C] hover:bg-[#4E4F50] text-[#E4E6EB]'
+                      }`}
+                    >
+                      {isInterested ? <><Check size={13} /> Mám záujem</> : 'Mám záujem'}
                     </button>
                   </div>
                 </div>

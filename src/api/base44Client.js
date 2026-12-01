@@ -4,10 +4,49 @@ import { appParams } from '@/lib/app-params';
 const { appId, token, functionsVersion, appBaseUrl } = appParams;
 
 const resolvedAppId = appId || '6997acf9fc8089b4ff4454e4';
+const apiBaseUrl = import.meta.env.DEV ? '/api' : 'https://base44.app/api';
+
+function isValidJwtNotExpired(tok) {
+  if (!tok || typeof tok !== 'string') return false;
+  const parts = tok.split('.');
+  if (parts.length !== 3) return false;
+  try {
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const payload = JSON.parse(atob(base64));
+    if (payload?.exp && payload.exp * 1000 <= Date.now()) {
+      return 'expired';
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function clearStoredTokens() {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem('base44_access_token');
+    window.localStorage.removeItem('token');
+  } catch {
+    // ignore storage errors
+  }
+}
+
 const rawToken = import.meta.env.VITE_BASE44_ACCESS_TOKEN || token || '';
-const accessToken = rawToken && rawToken !== 'YOUR_PERSONAL_ACCESS_TOKEN' ? rawToken : '';
+const sanitizedRaw =
+  rawToken && rawToken !== 'YOUR_PERSONAL_ACCESS_TOKEN' && rawToken !== 'null' && rawToken !== 'undefined'
+    ? rawToken.trim()
+    : '';
+
+const jwtStatus = isValidJwtNotExpired(sanitizedRaw);
+if (jwtStatus === 'expired') {
+  clearStoredTokens();
+}
+
+const accessToken = jwtStatus === 'expired' ? '' : sanitizedRaw;
 
 export const isBase44Configured = Boolean(accessToken);
+export const isUserSessionToken = jwtStatus === true;
 
 const DEFAULT_USER = {
   id: 'local-user-1',
@@ -123,9 +162,9 @@ const SEED_DATA = {
   SocialMembership: [
     {
       id: 'memship-1',
-      group_id: 'grp-1',
-      user_id: 'local-user-1',
-      type: 'group',
+      target_id: 'grp-1',
+      target_type: 'group',
+      created_by_id: 'local-user-1',
       created_date: '2026-11-29T08:05:00.000Z',
     },
   ],
@@ -173,6 +212,45 @@ const SEED_DATA = {
     },
   ],
 };
+
+async function fileToPersistentUrl(file) {
+  if (!file) return '';
+  if (file.type?.startsWith('image/') && file.size > 400 * 1024 && typeof document !== 'undefined') {
+    try {
+      const objectUrl = URL.createObjectURL(file);
+      const img = await new Promise((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = reject;
+        el.src = objectUrl;
+      });
+      const maxDim = 1280;
+      const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round((img.width || 1) * scale));
+      canvas.height = Math.max(1, Math.round((img.height || 1) * scale));
+      const ctx = canvas.getContext('2d');
+      ctx?.drawImage(img, 0, 0, canvas.width, canvas.height);
+      URL.revokeObjectURL(objectUrl);
+      return canvas.toDataURL('image/jpeg', 0.82);
+    } catch {
+      // fall through to FileReader
+    }
+  }
+  if (file.size <= 3 * 1024 * 1024 && typeof FileReader !== 'undefined') {
+    try {
+      return await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+    } catch {
+      // fall back to object URL
+    }
+  }
+  return URL.createObjectURL(file);
+}
 
 function createLocalBase44Client() {
   const memoryFallback = new Map();
@@ -373,7 +451,29 @@ function createLocalBase44Client() {
 
   const integrations = {
     Core: {
-      async InvokeLLM({ prompt, response_json_schema }) {
+      async InvokeLLM({ prompt, response_json_schema, file_urls, add_context_from_internet, model }) {
+        try {
+          const res = await fetch(`${apiBaseUrl}/apps/${resolvedAppId}/integration-endpoints/Core/InvokeLLM`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-App-Id': resolvedAppId,
+              ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+            },
+            body: JSON.stringify({
+              prompt,
+              ...(response_json_schema ? { response_json_schema } : {}),
+              ...(file_urls ? { file_urls } : {}),
+              ...(add_context_from_internet ? { add_context_from_internet } : {}),
+              ...(model ? { model } : {}),
+            }),
+          });
+          if (res.ok) {
+            return await res.json();
+          }
+        } catch {
+          // fall back to local simulation when offline/unreachable
+        }
         if (response_json_schema?.properties?.lines) {
           const inputMatch = String(prompt || '').split('Vstup:\n')[1] || '';
           const lines = inputMatch
@@ -419,11 +519,11 @@ function createLocalBase44Client() {
         };
       },
       async UploadFile({ file }) {
-        const file_url = file ? URL.createObjectURL(file) : '';
+        const file_url = await fileToPersistentUrl(file);
         return { file_url };
       },
       async UploadPublicFile({ file }) {
-        const file_url = file ? URL.createObjectURL(file) : '';
+        const file_url = await fileToPersistentUrl(file);
         return { file_url };
       },
       async TranscribeAudio() {
@@ -457,19 +557,414 @@ function createLocalBase44Client() {
   };
 }
 
-export const base44 = isBase44Configured
-  ? createClient({
-      appId: resolvedAppId,
-      analytics: { enabled: false },
-      ...(functionsVersion ? { functionsVersion } : {}),
-      ...(appBaseUrl ? { appBaseUrl } : {}),
-      ...(accessToken
-        ? {
-            token: accessToken,
-            headers: {
-              Authorization: `Bearer ${accessToken}`,
-            },
+const localBase44Client = createLocalBase44Client();
+
+function wrapRemoteClient(remoteClient) {
+  const getActiveToken = () => {
+    if (typeof window !== 'undefined') {
+      const stored = window.localStorage.getItem('base44_access_token');
+      if (stored && stored !== 'YOUR_PERSONAL_ACCESS_TOKEN' && stored !== 'null' && stored !== 'undefined') {
+        return stored.trim();
+      }
+    }
+    return accessToken;
+  };
+
+  const buildHeaders = (extra = {}) => {
+    const activeToken = getActiveToken();
+    return {
+      Accept: 'application/json',
+      'X-App-Id': resolvedAppId,
+      ...(activeToken ? { Authorization: `Bearer ${activeToken}` } : {}),
+      ...extra,
+    };
+  };
+
+  const remoteFetchJson = async (path, options = {}) => {
+    const url = path.startsWith('http') ? path : `${apiBaseUrl}${path}`;
+    const res = await fetch(url, {
+      ...options,
+      headers: buildHeaders(options.headers || {}),
+    });
+    const contentType = res.headers.get('content-type') || '';
+    const isJson = contentType.includes('application/json');
+    const data = isJson ? await res.json().catch(() => null) : await res.text().catch(() => '');
+    if (!res.ok) {
+      const err = new Error((data && (data.message || data.detail || data.error?.message)) || `HTTP ${res.status}`);
+      err.status = res.status;
+      err.data = data;
+      throw err;
+    }
+    return data;
+  };
+
+  const safeAuthMe = async () => {
+    const activeToken = getActiveToken();
+    if (!activeToken || isValidJwtNotExpired(activeToken) !== true) {
+      return localBase44Client.auth.me();
+    }
+    try {
+      return await remoteFetchJson(`/apps/${resolvedAppId}/entities/User/me`);
+    } catch (err) {
+      if (err?.status === 401) {
+        clearStoredTokens();
+      }
+      return localBase44Client.auth.me();
+    }
+  };
+
+  const safeUpdateMe = async (data) => {
+    const activeToken = getActiveToken();
+    if (!activeToken || isValidJwtNotExpired(activeToken) !== true) {
+      return localBase44Client.auth.updateMe(data);
+    }
+    try {
+      return await remoteFetchJson(`/apps/${resolvedAppId}/entities/User/me`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+      });
+    } catch (err) {
+      if (!err?.status || err.status === 401 || err.status === 403) {
+        return localBase44Client.auth.updateMe(data);
+      }
+      throw err;
+    }
+  };
+
+  const shouldFallback = (err) =>
+    !err?.status || err.status === 401 || err.status === 403 || err.status >= 500;
+
+  const buildEntityParams = (query, sort, limit, skip, fields) => {
+    const params = new URLSearchParams();
+    if (query && Object.keys(query).length > 0) params.set('q', JSON.stringify(query));
+    if (sort) params.set('sort', sort);
+    if (limit) params.set('limit', String(limit));
+    if (skip) params.set('skip', String(skip));
+    if (fields) params.set('fields', Array.isArray(fields) ? fields.join(',') : fields);
+    const qs = params.toString();
+    return qs ? `?${qs}` : '';
+  };
+
+  const readOverlay = (entityName) => {
+    const fallback = { created: [], updates: {}, deletedIds: [] };
+    if (typeof window === 'undefined') return fallback;
+    try {
+      const raw = window.localStorage.getItem(`cm_overlay_${entityName}`);
+      if (!raw) return fallback;
+      const parsed = JSON.parse(raw);
+      return {
+        created: Array.isArray(parsed.created) ? parsed.created : [],
+        updates: parsed.updates && typeof parsed.updates === 'object' ? parsed.updates : {},
+        deletedIds: Array.isArray(parsed.deletedIds) ? parsed.deletedIds : [],
+      };
+    } catch {
+      return fallback;
+    }
+  };
+
+  const writeOverlay = (entityName, overlay) => {
+    if (typeof window === 'undefined') return;
+    try {
+      window.localStorage.setItem(`cm_overlay_${entityName}`, JSON.stringify(overlay));
+    } catch {
+      // ignore storage quota errors
+    }
+  };
+
+  const sortOverlayItems = (items, sortField) => {
+    if (!sortField) return items;
+    const desc = sortField.startsWith('-');
+    const field = desc ? sortField.slice(1) : sortField;
+    return [...items].sort((a, b) => {
+      const av = a?.[field] ?? '';
+      const bv = b?.[field] ?? '';
+      if (av < bv) return desc ? 1 : -1;
+      if (av > bv) return desc ? -1 : 1;
+      return 0;
+    });
+  };
+
+  const applyOverlayToList = (entityName, remoteItems, { query, sort, limit, skip } = {}) => {
+    const overlay = readOverlay(entityName);
+    const deletedSet = new Set(overlay.deletedIds);
+    const filteredRemote = (Array.isArray(remoteItems) ? remoteItems : [])
+      .filter((item) => !deletedSet.has(item?.id))
+      .map((item) => (overlay.updates[item?.id] ? { ...item, ...overlay.updates[item.id] } : item));
+
+    if (skip && skip > 0) {
+      return filteredRemote;
+    }
+
+    const remoteIds = new Set(filteredRemote.map((i) => i?.id));
+    const localCreated = overlay.created
+      .filter((item) => !remoteIds.has(item?.id) && !deletedSet.has(item?.id))
+      .filter((item) =>
+        !query || Object.entries(query).every(([k, v]) => item?.[k] === v)
+      );
+
+    if (localCreated.length === 0) {
+      return filteredRemote;
+    }
+
+    const merged = sortOverlayItems([...localCreated, ...filteredRemote], sort || '-created_date');
+    return limit ? merged.slice(0, limit) : merged;
+  };
+
+  const entities = new Proxy(
+    {},
+    {
+      get(_target, entityName) {
+        if (typeof entityName !== 'string' || entityName === 'then' || entityName.startsWith('_')) {
+          return undefined;
+        }
+        const localHandler = localBase44Client.entities[entityName];
+        const entityPath = `/apps/${resolvedAppId}/entities/${entityName}`;
+
+        const withFallback = (remoteFn, localFn) => async (...args) => {
+          try {
+            return await remoteFn(...args);
+          } catch (err) {
+            if (shouldFallback(err)) {
+              return localFn(...args);
+            }
+            throw err;
           }
-        : {}),
-    })
-  : createLocalBase44Client();
+        };
+
+        return {
+          list: withFallback(
+            async (sort, limit, skip, fields) => {
+              const items = await remoteFetchJson(
+                `${entityPath}${buildEntityParams(null, sort, limit, skip, fields)}`
+              );
+              return applyOverlayToList(entityName, items, { sort, limit, skip });
+            },
+            localHandler.list
+          ),
+          filter: withFallback(
+            async (query, sort, limit, skip, fields) => {
+              const items = await remoteFetchJson(
+                `${entityPath}${buildEntityParams(query, sort, limit, skip, fields)}`
+              );
+              return applyOverlayToList(entityName, items, { query, sort, limit, skip });
+            },
+            localHandler.filter
+          ),
+          get: withFallback(
+            async (id) => {
+              const overlay = readOverlay(entityName);
+              const localMatch = overlay.created.find((i) => i.id === id);
+              if (localMatch) return localMatch;
+              const item = await remoteFetchJson(`${entityPath}/${id}`);
+              return overlay.updates[id] ? { ...item, ...overlay.updates[id] } : item;
+            },
+            (id) => localHandler.list().then((items) => items.find((i) => i.id === id) || null)
+          ),
+          create: withFallback(
+            (data) =>
+              remoteFetchJson(entityPath, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(data),
+              }),
+            async (data) => {
+              const created = await localHandler.create({ ...data, _localOnly: true });
+              const overlay = readOverlay(entityName);
+              overlay.created = [created, ...overlay.created];
+              writeOverlay(entityName, overlay);
+              return created;
+            }
+          ),
+          update: withFallback(
+            async (id, data) => {
+              const overlay = readOverlay(entityName);
+              if (overlay.created.some((i) => i.id === id)) {
+                overlay.created = overlay.created.map((i) => (i.id === id ? { ...i, ...data } : i));
+                writeOverlay(entityName, overlay);
+                return overlay.created.find((i) => i.id === id);
+              }
+              return remoteFetchJson(`${entityPath}/${id}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(data),
+              });
+            },
+            async (id, data) => {
+              const updated = await localHandler.update(id, data);
+              const overlay = readOverlay(entityName);
+              if (overlay.created.some((i) => i.id === id)) {
+                overlay.created = overlay.created.map((i) => (i.id === id ? { ...i, ...data } : i));
+              } else {
+                overlay.updates[id] = { ...(overlay.updates[id] || {}), ...data };
+              }
+              writeOverlay(entityName, overlay);
+              return updated || { id, ...data };
+            }
+          ),
+          delete: withFallback(
+            async (id) => {
+              const overlay = readOverlay(entityName);
+              if (overlay.created.some((i) => i.id === id)) {
+                overlay.created = overlay.created.filter((i) => i.id !== id);
+                writeOverlay(entityName, overlay);
+                return { success: true };
+              }
+              return remoteFetchJson(`${entityPath}/${id}`, { method: 'DELETE' });
+            },
+            async (id) => {
+              const res = await localHandler.delete(id);
+              const overlay = readOverlay(entityName);
+              overlay.created = overlay.created.filter((i) => i.id !== id);
+              if (!overlay.deletedIds.includes(id)) overlay.deletedIds.push(id);
+              writeOverlay(entityName, overlay);
+              return res;
+            }
+          ),
+          count: withFallback(
+            async (query) => {
+              const qs = query ? `?q=${encodeURIComponent(JSON.stringify(query))}` : '';
+              const res = await remoteFetchJson(`${entityPath}/count${qs}`);
+              return res?.count ?? 0;
+            },
+            async (query) => (await localHandler.filter(query)).length
+          ),
+          subscribe(callback) {
+            try {
+              const remoteHandler = remoteClient.entities[entityName];
+              if (typeof remoteHandler?.subscribe === 'function') {
+                return remoteHandler.subscribe(callback);
+              }
+            } catch {
+              // fall back to local subscription
+            }
+            return localHandler.subscribe(callback);
+          },
+        };
+      },
+    }
+  );
+
+  const coreIntegrations = new Proxy(
+    {},
+    {
+      get(_target, endpointName) {
+        if (typeof endpointName !== 'string' || endpointName === 'then' || endpointName.startsWith('_')) {
+          return undefined;
+        }
+        const localFn = localBase44Client.integrations.Core[endpointName];
+        return async (data) => {
+          try {
+            const hasFile =
+              data instanceof FormData ||
+              (data && typeof data === 'object' && Object.values(data).some((v) => v instanceof File));
+            if (hasFile) {
+              const formData = data instanceof FormData ? data : new FormData();
+              if (!(data instanceof FormData)) {
+                Object.keys(data).forEach((key) => {
+                  const val = data[key];
+                  if (val instanceof File) {
+                    formData.append(key, val, val.name);
+                  } else if (typeof val === 'object' && val !== null) {
+                    formData.append(key, JSON.stringify(val));
+                  } else if (val !== undefined) {
+                    formData.append(key, val);
+                  }
+                });
+              }
+              return await remoteFetchJson(`/apps/${resolvedAppId}/integration-endpoints/Core/${endpointName}`, {
+                method: 'POST',
+                body: formData,
+              });
+            }
+            return await remoteFetchJson(`/apps/${resolvedAppId}/integration-endpoints/Core/${endpointName}`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(data ?? {}),
+            });
+          } catch (err) {
+            if (typeof localFn === 'function' && (shouldFallback(err) || err?.status === 404)) {
+              return localFn(data);
+            }
+            throw err;
+          }
+        };
+      },
+    }
+  );
+
+  const wrappedIntegrations = new Proxy(remoteClient.integrations, {
+    get(target, prop) {
+      if (prop === 'Core') return coreIntegrations;
+      const val = target[prop];
+      return typeof val === 'function' ? val.bind(target) : val;
+    },
+  });
+
+  const wrappedAuth = {
+    ...remoteClient.auth,
+    me: safeAuthMe,
+    updateMe: safeUpdateMe,
+    async isAuthenticated() {
+      const activeToken = getActiveToken();
+      if (!activeToken || isValidJwtNotExpired(activeToken) !== true) {
+        return localBase44Client.auth.isAuthenticated();
+      }
+      try {
+        const me = await safeAuthMe();
+        return Boolean(me);
+      } catch {
+        return false;
+      }
+    },
+  };
+
+  const wrappedAppLogs = {
+    async logUserInApp(pageName) {
+      try {
+        await remoteFetchJson(`/app-logs/${resolvedAppId}/log-user-in-app/${encodeURIComponent(pageName)}`, {
+          method: 'POST',
+        });
+      } catch {
+        // Silently ignore telemetry/logging failures
+      }
+    },
+  };
+
+  const wrappedAnalytics = {
+    async track() {},
+    cleanup() {},
+  };
+
+  return new Proxy(remoteClient, {
+    get(target, prop) {
+      if (prop === 'entities') return entities;
+      if (prop === 'integrations') return wrappedIntegrations;
+      if (prop === 'auth') return wrappedAuth;
+      if (prop === 'appLogs') return wrappedAppLogs;
+      if (prop === 'analytics') return wrappedAnalytics;
+      const val = target[prop];
+      return typeof val === 'function' ? val.bind(target) : val;
+    },
+  });
+}
+
+export const base44 = isBase44Configured
+  ? wrapRemoteClient(
+      createClient({
+        appId: resolvedAppId,
+        serverUrl: import.meta.env.DEV ? '' : 'https://base44.app',
+        analytics: { enabled: false },
+        ...(functionsVersion ? { functionsVersion } : {}),
+        ...(appBaseUrl ? { appBaseUrl } : {}),
+        ...(accessToken
+          ? {
+              token: accessToken,
+              headers: {
+                Authorization: `Bearer ${accessToken}`,
+              },
+            }
+          : {}),
+      })
+    )
+  : localBase44Client;

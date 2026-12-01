@@ -1,10 +1,11 @@
 import { useState, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { motion, AnimatePresence } from 'framer-motion';
-import { ThumbsUp, MessageCircle, Share2, MoreHorizontal, Globe, Facebook, Twitter, Mail, Link as LinkIcon, Smartphone, Download, Bookmark, AlertTriangle, Trash2 } from 'lucide-react';
+import { ThumbsUp, MessageCircle, Share2, MoreHorizontal, Globe, Facebook, Twitter, Mail, Link as LinkIcon, Smartphone, Download, Bookmark, AlertTriangle, Trash2, ExternalLink } from 'lucide-react';
 import { base44 } from '@/api/base44Client';
 import { useAuth } from '@/lib/AuthContext';
 import CommentSection from '@/components/CommentSection';
+import { parseExternalMediaUrl } from '@/utils/mediaUrl';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -48,36 +49,50 @@ export default function PostCard({ post }) {
 
   const [showReactions, setShowReactions] = useState(false);
   const [showComments, setShowComments] = useState(false);
+  const [mediaError, setMediaError] = useState(false);
   const reactionTimeout = useRef(null);
+
+  const parsedMedia = post.image_url
+    ? parseExternalMediaUrl(post.image_url, typeof window !== 'undefined' ? window.location.origin : '')
+    : null;
+
+  const effectiveMediaType = post.image_url
+    ? (post.media_type && post.media_type !== 'text'
+        ? (parsedMedia?.mediaType === 'video'
+            ? 'video'
+            : parsedMedia?.mediaType === 'image'
+              ? 'image'
+              : post.media_type)
+        : parsedMedia?.mediaType || 'image')
+    : 'text';
 
   const { data: comments = [] } = useQuery({
     queryKey: ['comments', post.id],
     queryFn: () => base44.entities.Comment.filter({ post_id: post.id }, 'created_date', 100),
   });
 
-  const { data: savedMatches = [] } = useQuery({
+  const { data: allSaved = [] } = useQuery({
     queryKey: ['saved-items', user?.id],
-    queryFn: () => base44.entities.SavedItem.filter({ user_id: user?.id }, '-created_date', 100),
+    queryFn: () => base44.entities.SavedItem.list('-created_date', 100),
     enabled: Boolean(user?.id),
   });
 
-  const savedRecord = savedMatches.find((s) => s.post_id === post.id);
+  const savedMatches = allSaved.filter(
+    (s) => !s.created_by_id || s.created_by_id === user?.id
+  );
+  const savedRecord = savedMatches.find((s) => s.ref_id === post.id || s.post_id === post.id);
 
   const toggleSaveMutation = useMutation({
     mutationFn: async () => {
       if (savedRecord) {
         await base44.entities.SavedItem.delete(savedRecord.id);
       } else {
-        const cat = post.media_type === 'video' ? 'video' : post.media_type === 'link' ? 'link' : 'post';
         await base44.entities.SavedItem.create({
-          post_id: post.id,
-          user_id: user?.id,
-          title: (post.content || '').slice(0, 80) || 'Uložený príspevok',
-          content: post.content || '',
-          author_name: post.author_name || 'Anonym',
+          ref_id: post.id,
+          title: (post.content || '').slice(0, 120) || 'Uložený príspevok',
+          url: post.image_url || '',
           image_url: post.image_url || '',
-          media_type: post.media_type || 'text',
-          category: cat,
+          author_name: post.author_name || 'Anonym',
         });
       }
     },
@@ -270,7 +285,7 @@ export default function PostCard({ post }) {
               <AlertTriangle size={18} /> Nahlásiť príspevok
             </DropdownMenuItem>
 
-            {(user?.id === post.created_by_id || user?.role === 'admin') && (
+            {(post._localOnly || user?.id === post.created_by_id || user?.role === 'admin') && (
               <DropdownMenuItem
                 onClick={() => deletePostMutation.mutate()}
                 className="gap-3 cursor-pointer hover:bg-neutral-800 focus:bg-neutral-800 text-red-500 focus:text-red-500"
@@ -290,11 +305,29 @@ export default function PostCard({ post }) {
       )}
 
       {/* Media Content */}
-      {post.image_url && post.media_type === 'video' && (
+      {post.image_url && mediaError && (
+        <a
+          href={post.image_url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="w-full bg-[#3A3B3C] hover:bg-[#4E4F50] transition-colors p-4 flex items-center justify-between gap-3 text-cyan-400"
+        >
+          <div className="min-w-0">
+            <div className="text-xs uppercase tracking-wider text-[#B0B3B8] font-semibold">
+              {parsedMedia?.provider || 'Externé médium'}
+            </div>
+            <div className="text-sm truncate underline">{post.image_url}</div>
+          </div>
+          <ExternalLink size={18} className="flex-shrink-0" />
+        </a>
+      )}
+
+      {post.image_url && !mediaError && effectiveMediaType === 'video' && (
         <div className="w-full bg-black aspect-video relative">
-          {post.image_url.includes('youtube') || post.image_url.includes('vimeo') ? (
+          {parsedMedia?.isEmbed ? (
             <iframe
-              src={post.image_url}
+              src={parsedMedia.embedUrl}
+              title={post.content?.slice(0, 60) || 'Video príspevok'}
               className="w-full h-full absolute inset-0 border-0"
               allowFullScreen
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
@@ -303,26 +336,38 @@ export default function PostCard({ post }) {
             <video
               src={post.image_url}
               controls
+              playsInline
+              onError={() => setMediaError(true)}
               className="w-full h-full absolute inset-0 object-contain"
             />
           )}
         </div>
       )}
 
-      {post.image_url && post.media_type === 'link' && (
-        <div className="w-full bg-[#3A3B3C] p-4 text-cyan-400 break-all">
-          <a href={post.image_url} target="_blank" rel="noopener noreferrer" className="hover:underline">
-            {post.image_url}
-          </a>
-        </div>
+      {post.image_url && !mediaError && effectiveMediaType === 'link' && (
+        <a
+          href={post.image_url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="w-full bg-[#3A3B3C] hover:bg-[#4E4F50] transition-colors p-4 flex items-center justify-between gap-3 text-cyan-400 block"
+        >
+          <div className="min-w-0">
+            <div className="text-xs uppercase tracking-wider text-[#B0B3B8] font-semibold">
+              {parsedMedia?.provider || 'Odkaz'}
+            </div>
+            <div className="text-sm break-all hover:underline">{post.image_url}</div>
+          </div>
+          <ExternalLink size={18} className="flex-shrink-0" />
+        </a>
       )}
 
-      {post.image_url && (!post.media_type || post.media_type === 'image' || post.media_type === 'text') && (
+      {post.image_url && !mediaError && effectiveMediaType === 'image' && (
         <div className="w-full bg-black cursor-pointer">
           <img
             src={post.image_url}
             alt="Príspevok"
             loading="lazy"
+            onError={() => setMediaError(true)}
             className="w-full max-h-[600px] object-contain"
           />
         </div>

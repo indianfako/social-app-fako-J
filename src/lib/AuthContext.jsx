@@ -37,23 +37,21 @@ export const AuthProvider = ({ children }) => {
       setIsLoadingPublicSettings(true);
       setAuthError(null);
 
-      if (appParams.appBaseUrl) {
-        try {
-          const res = await fetch(
-            `${appParams.appBaseUrl}/api/apps/public/prod/public-settings/by-id/${appParams.appId}`,
-            { headers: { 'X-App-Id': appParams.appId } }
-          );
-          if (res.ok) {
-            const publicSettings = await res.json();
-            setAppPublicSettings(publicSettings);
-          } else {
-            setAppPublicSettings({ id: appParams.appId, public_settings: {} });
-          }
-        } catch {
-          setAppPublicSettings({ id: appParams.appId, public_settings: {} });
+      const resolvedAppId = appParams.appId || '6997acf9fc8089b4ff4454e4';
+      const settingsBase = import.meta.env.DEV ? '/api' : `${appParams.appBaseUrl || 'https://base44.app'}/api`;
+      try {
+        const res = await fetch(
+          `${settingsBase}/apps/public/prod/public-settings/by-id/${resolvedAppId}`,
+          { headers: { 'X-App-Id': resolvedAppId } }
+        );
+        if (res.ok) {
+          const publicSettings = await res.json();
+          setAppPublicSettings(publicSettings);
+        } else {
+          setAppPublicSettings({ id: resolvedAppId, public_settings: {} });
         }
-      } else {
-        setAppPublicSettings({ id: appParams.appId, public_settings: {} });
+      } catch {
+        setAppPublicSettings({ id: resolvedAppId, public_settings: {} });
       }
 
       setIsLoadingPublicSettings(false);
@@ -69,9 +67,8 @@ export const AuthProvider = ({ children }) => {
       setIsLoadingAuth(true);
       const currentUser = await base44.auth.me();
       setUser(currentUser);
-      setIsAuthenticated(true);
+      setIsAuthenticated(Boolean(currentUser));
     } catch {
-      // Personal Access Tokens or unauthenticated sessions may not expose /User/me
       setIsAuthenticated(false);
     } finally {
       setIsLoadingAuth(false);

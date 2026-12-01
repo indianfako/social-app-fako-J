@@ -2,7 +2,11 @@
   "nav": {
     "feed": "Príspevky",
     "profile": "Profil",
-    "social": "Soc. Sieť"
+    "social": "Soc. Sieť",
+    "map": "Mapa",
+    "studio": "Štúdio",
+    "video_translate": "Preklad videa",
+    "account": "Účet"
   },
   "actions": {
     "like": "Páči sa mi to",

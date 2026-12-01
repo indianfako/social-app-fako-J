@@ -1,7 +1,7 @@
 import React from 'react';
 import { motion } from 'framer-motion';
 import { Link } from 'react-router-dom';
-import { Shield, Zap, History, Users, Sparkles, Languages } from 'lucide-react';
+import { Shield, Zap, History, Users, Sparkles, Languages, MapPin, Mic, User } from 'lucide-react';
 import ChatExport from '@/components/ChatExport';
 import AIModeSwitcher from '@/components/AIModeSwitcher';
 
@@ -42,6 +42,26 @@ export default function HomeToolbar({
       <div className="flex items-center gap-2 flex-wrap">
         <AIModeSwitcher currentMode={aiMode} onChange={setAiMode} />
         <ChatExport messages={chat} />
+        <Link to="/Mapa">
+          <motion.button
+            whileHover={{ scale: 1.05 }}
+            whileTap={{ scale: 0.95 }}
+            className={`${BTN_BASE} bg-cyan-950/40 border-cyan-800/50 text-cyan-300 hover:bg-cyan-900/40`}
+          >
+            <MapPin size={14} />
+            {t('nav.map', 'Mapa')}
+          </motion.button>
+        </Link>
+        <Link to="/studio">
+          <motion.button
+            whileHover={{ scale: 1.05 }}
+            whileTap={{ scale: 0.95 }}
+            className={`${BTN_BASE} bg-indigo-900/30 border-indigo-700/50 text-indigo-300 hover:bg-indigo-800/40`}
+          >
+            <Mic size={14} />
+            {t('nav.studio', 'Štúdio')}
+          </motion.button>
+        </Link>
         <Link to="/preklad-videa">
           <motion.button
             whileHover={{ scale: 1.05 }}
@@ -71,6 +91,17 @@ export default function HomeToolbar({
           <Sparkles size={14} />
           {t('home.ai_post', 'AI Post')}
         </motion.button>
+        <Link to="/AccountSettings">
+          <motion.button
+            whileHover={{ scale: 1.05 }}
+            whileTap={{ scale: 0.95 }}
+            className={`${BTN_BASE} bg-slate-900/60 border-slate-700 text-slate-300 hover:bg-slate-800`}
+            title={t('nav.account', 'Účet')}
+          >
+            <User size={14} />
+            <span className="hidden xl:inline">{t('nav.account', 'Účet')}</span>
+          </motion.button>
+        </Link>
       </div>
     </div>
   );

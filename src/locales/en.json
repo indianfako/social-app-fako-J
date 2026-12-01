@@ -2,7 +2,11 @@
   "nav": {
     "feed": "Feed",
     "profile": "Profile",
-    "social": "Social Net"
+    "social": "Social Net",
+    "map": "Map",
+    "studio": "Studio",
+    "video_translate": "Video Translate",
+    "account": "Account"
   },
   "actions": {
     "like": "Like",

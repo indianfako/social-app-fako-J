@@ -1,22 +1,40 @@
 import { useState } from 'react';
-import { Settings, Mic, Video, HardDrive, Save } from 'lucide-react';
+import { Settings, Mic, Video, HardDrive, Save, Check } from 'lucide-react';
+
+const SETTINGS_KEY = 'cm_studio_settings_v1';
+const DEFAULT_SETTINGS = {
+  audioInput: 'default',
+  audioQuality: 'high',
+  videoResolution: '1080p',
+  videoFps: '30',
+  sampleRate: '48000',
+  channels: 'stereo',
+  storage: 'cloud',
+  bitrate: '320',
+  noiseReduction: true,
+  autoGain: true,
+  echoCancellation: true,
+};
 
 export default function SettingsPanel() {
-  const [settings, setSettings] = useState({
-    audioInput: 'default',
-    audioQuality: 'high',
-    videoResolution: '1080p',
-    videoFps: '30',
-    sampleRate: '48000',
-    channels: 'stereo',
-    storage: 'cloud',
-    bitrate: '320',
-    noiseReduction: true,
-    autoGain: true,
-    echoCancellation: true,
+  const [settings, setSettings] = useState(() => {
+    try {
+      const saved = localStorage.getItem(SETTINGS_KEY);
+      if (saved) return { ...DEFAULT_SETTINGS, ...JSON.parse(saved) };
+    } catch { /* ignore */ }
+    return DEFAULT_SETTINGS;
   });
+  const [savedFeedback, setSavedFeedback] = useState(false);
 
   const update = (key, value) => setSettings(prev => ({ ...prev, [key]: value }));
+
+  const handleSave = () => {
+    try {
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+      setSavedFeedback(true);
+      setTimeout(() => setSavedFeedback(false), 2000);
+    } catch { /* ignore */ }
+  };
 
   const Section = ({ icon: Icon, title, children }) => (
     <div className="bg-[#111] border border-neutral-800 rounded-xl p-4">
@@ -53,8 +71,8 @@ export default function SettingsPanel() {
           <Settings size={18} className="text-indigo-400" />
           <h2 className="text-lg font-bold text-white">Nastavenia</h2>
         </div>
-        <button className="flex items-center gap-1.5 px-3 py-2 bg-emerald-600 hover:bg-emerald-700 rounded-lg text-xs font-bold text-white transition-colors">
-          <Save size={14} /> Uložiť
+        <button onClick={handleSave} className="flex items-center gap-1.5 px-3 py-2 bg-emerald-600 hover:bg-emerald-700 rounded-lg text-xs font-bold text-white transition-colors">
+          {savedFeedback ? <><Check size={14} /> Uložené</> : <><Save size={14} /> Uložiť</>}
         </button>
       </div>
 

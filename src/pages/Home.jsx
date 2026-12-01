@@ -143,6 +143,7 @@ export default function Home() {
               onSelectConversation={loadConversation}
               onCreateConversation={createNewConversation}
               onDeleteConversation={deleteConversation}
+              onActionSelect={(cmd) => actions.setInput(cmd)}
             />
           )}
 

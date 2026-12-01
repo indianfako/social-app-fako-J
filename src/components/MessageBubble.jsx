@@ -12,8 +12,17 @@ const MessageBubble = forwardRef(function MessageBubble({ message, index, onRege
   const navigate = useNavigate();
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [isSending, setIsSending] = useState(false);
+  const [showEmailInput, setShowEmailInput] = useState(false);
+  const [emailTarget, setEmailTarget] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [actionNotice, setActionNotice] = useState(null);
   const [isPosting, setIsPosting] = useState(false);
   const [isPosted, setIsPosted] = useState(false);
+
+  const showNotice = (text, tone = 'info') => {
+    setActionNotice({ text, tone });
+    setTimeout(() => setActionNotice(null), 3500);
+  };
 
   const speak = (text) => {
     if ('speechSynthesis' in window) {
@@ -28,7 +37,7 @@ const MessageBubble = forwardRef(function MessageBubble({ message, index, onRege
   };
 
   const extractImageUrl = (text) => {
-    const match = text.match(/!\[.*?\]\((https?:\/\/[^\)]+)\)/);
+    const match = text.match(/!\[.*?\]\(((?:https?:\/\/|data:image\/)[^\)]+)\)/);
     return match ? match[1] : null;
   };
 
@@ -42,10 +51,11 @@ const MessageBubble = forwardRef(function MessageBubble({ message, index, onRege
     link.click();
   };
 
-  const sendImageByEmail = async () => {
-    const email = prompt('Zadajte email adresu:');
+  const sendImageByEmail = async (e) => {
+    e?.preventDefault();
+    const email = emailTarget.trim();
     if (!email || !imageUrl) return;
-    
+
     setIsSending(true);
     try {
       await base44.integrations.Core.SendEmail({
@@ -53,9 +63,11 @@ const MessageBubble = forwardRef(function MessageBubble({ message, index, onRege
         subject: 'AI Vygenerovaný Obrázok',
         body: `Tu je tvoj obrázok:\n\n${imageUrl}`
       });
-      alert('✉️ Email odoslaný!');
-    } catch (error) {
-      alert('❌ Odoslanie zlyhalo');
+      setShowEmailInput(false);
+      setEmailTarget('');
+      showNotice(`Email odoslaný na ${email}`, 'success');
+    } catch {
+      showNotice('Odoslanie emailu zlyhalo', 'error');
     }
     setIsSending(false);
   };
@@ -69,21 +81,24 @@ const MessageBubble = forwardRef(function MessageBubble({ message, index, onRege
   };
 
   const deleteMessage = () => {
-    if (onDelete && confirm('Vymazať túto správu?')) {
-      onDelete(index);
+    if (!onDelete) return;
+    if (!confirmDelete) {
+      setConfirmDelete(true);
+      return;
     }
+    onDelete(index);
   };
 
   const postToSocial = async () => {
     if (!user) {
-      alert("Musíte byť prihlásený pre zdieľanie príspevkov.");
+      showNotice('Pre zdieľanie príspevku sa prihláste v Nastaveniach účtu.', 'error');
       return;
     }
-    
+
     setIsPosting(true);
     try {
-      const content = message.text.replace(/!\[.*?\]\((https?:\/\/[^\)]+)\)/g, '').trim() || "Pozrite si tento vygenerovaný obsah!";
-      
+      const content = message.text.replace(/!\[.*?\]\(((?:https?:\/\/|data:image\/)[^\)]+)\)/g, '').trim() || "Pozrite si tento vygenerovaný obsah!";
+
       await base44.entities.Post.create({
         content: content,
         image_url: imageUrl || "",
@@ -92,18 +107,18 @@ const MessageBubble = forwardRef(function MessageBubble({ message, index, onRege
         media_type: imageUrl ? "image" : "text",
         mood: "excited"
       });
-      
+
       setIsPosted(true);
       setTimeout(() => setIsPosted(false), 3000);
     } catch (error) {
       console.error(error);
-      alert('❌ Zdieľanie zlyhalo. Skúste znova.');
+      showNotice('Zdieľanie zlyhalo. Skúste znova.', 'error');
     }
     setIsPosting(false);
   };
 
   const redirectToSocialForm = () => {
-    const content = message.text.replace(/!\[.*?\]\((https?:\/\/[^\)]+)\)/g, '').trim();
+    const content = message.text.replace(/!\[.*?\]\(((?:https?:\/\/|data:image\/)[^\)]+)\)/g, '').trim();
     navigate('/socialna-siet', { state: { prefillPost: content, prefillImage: imageUrl || '' } });
   };
   
@@ -207,7 +222,7 @@ const MessageBubble = forwardRef(function MessageBubble({ message, index, onRege
                     Stiahnuť
                   </motion.button>
                   <motion.button
-                    onClick={sendImageByEmail}
+                    onClick={() => setShowEmailInput((v) => !v)}
                     disabled={isSending}
                     whileHover={{ scale: 1.05 }}
                     whileTap={{ scale: 0.95 }}
@@ -231,12 +246,24 @@ const MessageBubble = forwardRef(function MessageBubble({ message, index, onRege
                 onClick={deleteMessage}
                 whileHover={{ scale: 1.05 }}
                 whileTap={{ scale: 0.95 }}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-red-900/30 border border-red-700 text-red-400 hover:bg-red-800/40 rounded-lg text-xs font-medium transition-all"
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all border ${
+                  confirmDelete
+                    ? 'bg-red-600 border-red-500 text-white'
+                    : 'bg-red-900/30 border-red-700 text-red-400 hover:bg-red-800/40'
+                }`}
               >
                 <Trash2 size={12} />
-                Vymazať
+                {confirmDelete ? 'Potvrdiť vymazanie' : 'Vymazať'}
               </motion.button>
-              
+              {confirmDelete && (
+                <button
+                  onClick={() => setConfirmDelete(false)}
+                  className="px-2.5 py-1.5 rounded-lg text-xs text-slate-400 hover:text-white bg-slate-800"
+                >
+                  Zrušiť
+                </button>
+              )}
+
               <motion.button
                 onClick={redirectToSocialForm}
                 whileHover={{ scale: 1.05 }}
@@ -253,7 +280,7 @@ const MessageBubble = forwardRef(function MessageBubble({ message, index, onRege
                 whileHover={{ scale: 1.05 }}
                 whileTap={{ scale: 0.95 }}
                 className={`flex items-center gap-1.5 px-3 py-1.5 border rounded-lg text-xs font-bold transition-all shadow-md ${
-                  isPosted 
+                  isPosted
                     ? 'bg-green-600/20 border-green-500 text-green-400'
                     : 'bg-blue-900/40 border-blue-600 text-blue-300 hover:bg-blue-800/60 shadow-blue-900/50'
                 }`}
@@ -263,22 +290,48 @@ const MessageBubble = forwardRef(function MessageBubble({ message, index, onRege
               </motion.button>
             </div>
 
+            {showEmailInput && imageUrl && (
+              <form onSubmit={sendImageByEmail} className="flex items-center gap-2 bg-black/50 border border-green-800/50 rounded-lg p-2">
+                <input
+                  type="email"
+                  required
+                  value={emailTarget}
+                  onChange={(e) => setEmailTarget(e.target.value)}
+                  placeholder="Zadajte email adresu..."
+                  className="flex-1 bg-transparent text-xs text-white outline-none px-2"
+                />
+                <button
+                  type="submit"
+                  disabled={isSending || !emailTarget.trim()}
+                  className="px-3 py-1 bg-green-600 hover:bg-green-500 text-black font-bold text-xs rounded disabled:opacity-50"
+                >
+                  {isSending ? 'Posielam...' : 'Odoslať'}
+                </button>
+              </form>
+            )}
+
+            {actionNotice && (
+              <p className={`text-xs ${actionNotice.tone === 'error' ? 'text-red-400' : 'text-emerald-400'}`}>
+                {actionNotice.text}
+              </p>
+            )}
+
             {/* Enhance actions */}
             {onEnhance && imageUrl && (
               <div className="flex flex-wrap gap-2">
                 <span className="text-[10px] text-slate-500 uppercase w-full">✨ Vylepšiť fotku:</span>
                 {[
-                  { style: 'modern', icon: Wand2, label: 'Modernizovať', color: 'cyan' },
-                  { style: 'restore', icon: Sparkles, label: 'Obnoviť', color: 'amber' },
-                  { style: 'cinematic', icon: Film, label: 'Kinematograf.', color: 'purple' },
-                  { style: 'hdr', icon: Zap, label: 'HDR', color: 'green' },
-                ].map(({ style, icon: Icon, label, color }) => (
+                  { style: 'modern', icon: Wand2, label: 'Modernizovať', cls: 'bg-cyan-900/30 border-cyan-700 text-cyan-400 hover:bg-cyan-800/40' },
+                  { style: 'restore', icon: Sparkles, label: 'Obnoviť', cls: 'bg-amber-900/30 border-amber-700 text-amber-400 hover:bg-amber-800/40' },
+                  { style: 'cinematic', icon: Film, label: 'Kinematograf.', cls: 'bg-purple-900/30 border-purple-700 text-purple-400 hover:bg-purple-800/40' },
+                  { style: 'hdr', icon: Zap, label: 'HDR', cls: 'bg-green-900/30 border-green-700 text-green-400 hover:bg-green-800/40' },
+                ].map(({ style, icon: Icon, label, cls }) => (
                   <motion.button
                     key={style}
                     onClick={() => onEnhance(imageUrl, label, style)}
                     whileHover={{ scale: 1.05 }}
                     whileTap={{ scale: 0.95 }}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 bg-${color}-900/30 border border-${color}-700 text-${color}-400 hover:bg-${color}-800/40 rounded-lg text-xs font-medium transition-all`}
+                    className={`flex items-center gap-1.5 px-3 py-1.5 border rounded-lg text-xs font-medium transition-all ${cls}`}
                   >
                     <Icon size={12} />
                     {label}

@@ -12,6 +12,7 @@ export default function RecordingStudio() {
   const mediaRecorderRef = useRef(null);
   const audioChunksRef = useRef([]);
   const timerRef = useRef(null);
+  const startTimeRef = useRef(0);
   const streamRef = useRef(null);
   const audioRefs = useRef({});
 
@@ -36,6 +37,7 @@ export default function RecordingStudio() {
       const mediaRecorder = new MediaRecorder(stream);
       mediaRecorderRef.current = mediaRecorder;
       audioChunksRef.current = [];
+      startTimeRef.current = Date.now();
 
       mediaRecorder.ondataavailable = (e) => {
         if (e.data.size > 0) audioChunksRef.current.push(e.data);
@@ -44,7 +46,8 @@ export default function RecordingStudio() {
       mediaRecorder.onstop = () => {
         const blob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
         const url = URL.createObjectURL(blob);
-        setRecordings(prev => [...prev, { id: Date.now(), url, name: `Recording ${prev.length + 1}`, date: new Date(), duration: recordingTime }]);
+        const elapsedSec = Math.max(1, Math.round((Date.now() - startTimeRef.current) / 1000));
+        setRecordings(prev => [...prev, { id: Date.now(), url, name: `Recording ${prev.length + 1}`, date: new Date(), duration: elapsedSec }]);
         stream.getTracks().forEach(t => t.stop());
       };
 
@@ -52,7 +55,7 @@ export default function RecordingStudio() {
       setIsRecording(true);
       setRecordingTime(0);
       timerRef.current = setInterval(() => setRecordingTime(p => p + 1), 1000);
-    } catch (err) {
+    } catch {
       setPermissionError('Prístup k mikrofónu zamietnutý. Povoľte mikrofón v nastaveniach prehliadača.');
     }
   };
@@ -79,6 +82,8 @@ export default function RecordingStudio() {
   };
 
   const deleteRecording = (id) => {
+    const target = recordings.find(r => r.id === id);
+    if (target?.url) URL.revokeObjectURL(target.url);
     setRecordings(prev => prev.filter(r => r.id !== id));
     if (playingId === id) setPlayingId(null);
   };

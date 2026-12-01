@@ -1,14 +1,32 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { CheckSquare, Square, Plus, Trash2, Flame } from 'lucide-react';
 
+const TASKS_STORAGE_KEY = 'cm_mini_tasks_v1';
+const DEFAULT_TASKS = [
+  { id: 1, text: 'Skontrolovať anomálie', done: false, priority: true },
+  { id: 2, text: 'Aktualizovať správu', done: false, priority: false },
+];
+
 export default function MiniTaskBoard() {
-  const [tasks, setTasks] = useState([
-    { id: 1, text: 'Skontrolovať anomálie', done: false, priority: true },
-    { id: 2, text: 'Aktualizovať správu', done: false, priority: false },
-  ]);
+  const [tasks, setTasks] = useState(() => {
+    try {
+      const saved = localStorage.getItem(TASKS_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch { /* ignore */ }
+    return DEFAULT_TASKS;
+  });
   const [input, setInput] = useState('');
   const [adding, setAdding] = useState(false);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(TASKS_STORAGE_KEY, JSON.stringify(tasks));
+    } catch { /* ignore */ }
+  }, [tasks]);
 
   const addTask = () => {
     const trimmed = input.trim();

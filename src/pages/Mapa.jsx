@@ -7,19 +7,63 @@ import { useAuth } from '@/lib/AuthContext';
 import { useQuery } from '@tanstack/react-query';
 import TriModularWidget from '@/components/TriModularWidget';
 
+function decodeWmoWeather(code) {
+  if (code === 0) return 'Jasno';
+  if ([1, 2, 3].includes(code)) return 'Polooblačno';
+  if ([45, 48].includes(code)) return 'Hmla';
+  if ([51, 53, 55, 61, 63, 65, 80, 81, 82].includes(code)) return 'Dážď';
+  if ([71, 73, 75, 77, 85, 86].includes(code)) return 'Sneženie';
+  if ([95, 96, 99].includes(code)) return 'Búrka';
+  return 'Premenlivé';
+}
+
 function WeatherPopupHandler({ xweatherId, xweatherSecret }) {
   const [popupInfo, setPopupInfo] = useState(null);
-  
+
   useMapEvents({
     click(e) {
       const { lat, lng } = e.latlng;
       setPopupInfo({ latlng: e.latlng, loading: true });
-      
+
+      const fetchOpenMeteo = () =>
+        fetch(
+          `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(4)}&longitude=${lng.toFixed(4)}&current=temperature_2m,apparent_temperature,relative_humidity_2m,surface_pressure,wind_speed_10m,weather_code&timezone=auto`
+        )
+          .then((res) => {
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            return res.json();
+          })
+          .then((data) => {
+            const c = data?.current;
+            if (!c) throw new Error('Chýbajú dáta počasia');
+            setPopupInfo({
+              latlng: e.latlng,
+              data: {
+                place: {
+                  name: `${lat.toFixed(2)}°N, ${lng.toFixed(2)}°E`,
+                  country: 'Open-Meteo',
+                },
+                periods: [
+                  {
+                    tempC: Math.round(c.temperature_2m),
+                    feelslikeC: Math.round(c.apparent_temperature ?? c.temperature_2m),
+                    weather: decodeWmoWeather(c.weather_code),
+                    windSpeedKPH: Math.round(c.wind_speed_10m ?? 0),
+                    humidity: Math.round(c.relative_humidity_2m ?? 0),
+                    pressureMB: Math.round(c.surface_pressure ?? 1013),
+                  },
+                ],
+              },
+            });
+          });
+
       if (!xweatherId || !xweatherSecret) {
-        setPopupInfo({ latlng: e.latlng, error: 'Chýba XWeather Client ID a Secret v nastaveniach.' });
+        fetchOpenMeteo().catch(() => {
+          setPopupInfo({ latlng: e.latlng, error: 'Nepodarilo sa načítať dáta o počasí pre túto lokalitu.' });
+        });
         return;
       }
-      
+
       fetch(`https://data.api.xweather.com/conditions/${lat},${lng}?format=json&plimit=1&filter=1min&client_id=${xweatherId}&client_secret=${xweatherSecret}`)
         .then(res => {
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -29,11 +73,13 @@ function WeatherPopupHandler({ xweatherId, xweatherSecret }) {
           if (data.success && data.response && data.response.length > 0) {
             setPopupInfo({ latlng: e.latlng, data: data.response[0] });
           } else {
-            setPopupInfo({ latlng: e.latlng, error: data.error?.description || 'Nenašli sa dáta pre túto lokalitu.' });
+            return fetchOpenMeteo();
           }
         })
-        .catch(err => {
-          setPopupInfo({ latlng: e.latlng, error: 'Chyba siete alebo neplatné API kľúče pri sťahovaní dát.' });
+        .catch(() => {
+          fetchOpenMeteo().catch(() => {
+            setPopupInfo({ latlng: e.latlng, error: 'Chyba siete pri sťahovaní meteorologických dát.' });
+          });
         });
     }
   });
@@ -42,7 +88,7 @@ function WeatherPopupHandler({ xweatherId, xweatherSecret }) {
 
   const pData = popupInfo.data?.periods?.[0];
   const place = popupInfo.data?.place;
-  const radarUrl = xweatherId && xweatherSecret && popupInfo.latlng && !popupInfo.loading && !popupInfo.error ? 
+  const radarUrl = xweatherId && xweatherSecret && popupInfo.latlng && !popupInfo.loading && !popupInfo.error ?
     `https://maps.aerisapi.com/${xweatherId}_${xweatherSecret}/flat-dark,radar,admin-cities-dark/${popupInfo.latlng.lat},${popupInfo.latlng.lng},7/250x150/map.png` : null;
 
   return (
@@ -166,7 +212,6 @@ export default function Mapa() {
       setTempKey(owmKey);
       setTempXId(xId);
       setTempXSecret(xSecret);
-      setIsKeyModalOpen(!owmKey || !xId);
     }
   }, [user]);
 
@@ -193,22 +238,22 @@ export default function Mapa() {
   return (
     <div className="relative w-full h-screen bg-[#0a0a12] text-white overflow-hidden">
       <div className="absolute left-4 z-[1000] flex gap-2" style={{ top: 'calc(env(safe-area-inset-top) + 1rem)' }}>
-        <button 
+        <button
           onClick={() => navigate(-1)}
           className="p-2 bg-neutral-900/80 hover:bg-neutral-800 rounded-full transition-colors border border-cyan-900 backdrop-blur-md"
         >
           <ChevronLeft size={24} className="text-cyan-400" />
         </button>
-        
-        <button 
+
+        <button
           onClick={() => setIsKeyModalOpen(true)}
           className="p-2 bg-neutral-900/80 hover:bg-neutral-800 rounded-full transition-colors border border-cyan-900 backdrop-blur-md"
           title="Nastavenie API Kľúča"
         >
-          <Key size={24} className={apiKey ? "text-cyan-400" : "text-red-400"} />
+          <Key size={24} className={apiKey ? "text-cyan-400" : "text-amber-400"} />
         </button>
       </div>
-      
+
       <div className="absolute right-4 z-[1000] bg-[#0a0a12]/85 p-4 rounded-xl border border-cyan-500/50 backdrop-blur-md w-48 shadow-lg shadow-cyan-900/20" style={{ top: 'calc(env(safe-area-inset-top) + 1rem)' }}>
         <h3 className="text-cyan-400 font-bold mb-3 text-sm tracking-wider">METEO ENGINE V3</h3>
         <div className="flex flex-col gap-2">
@@ -217,8 +262,8 @@ export default function Mapa() {
               key={layer.id}
               onClick={() => setActiveLayer(layer.id)}
               className={`px-3 py-2 text-sm text-left transition-colors border rounded-md ${
-                activeLayer === layer.id 
-                  ? 'bg-cyan-500 text-black border-cyan-400 font-medium' 
+                activeLayer === layer.id
+                  ? 'bg-cyan-500 text-black border-cyan-400 font-medium'
                   : 'bg-[#1a1a2e] text-slate-300 border-slate-700 hover:bg-cyan-900/50 hover:border-cyan-700'
               }`}
             >
@@ -226,6 +271,9 @@ export default function Mapa() {
             </button>
           ))}
         </div>
+        <p className="text-[10px] text-slate-400 mt-3 leading-snug">
+          Klikni na mapu pre aktuálne počasie ({xweatherId ? 'XWeather' : 'Open-Meteo'}).
+        </p>
       </div>
 
       {isKeyModalOpen && (
@@ -235,14 +283,14 @@ export default function Mapa() {
               <Key className="text-cyan-400" size={24} />
               <h2 className="text-xl font-bold text-white">Nastavenie API Kľúčov</h2>
             </div>
-            
+
             <div className="mb-6">
               <h3 className="font-semibold text-cyan-300 mb-2">1. OpenWeatherMap (Mapové vrstvy)</h3>
               <p className="text-xs text-slate-400 mb-2">
-                Pre zobrazenie oblačnosti, teploty a zrážok na mape vložte API kľúč z <a href="https://home.openweathermap.org/api_keys" target="_blank" rel="noreferrer" className="text-cyan-400 hover:underline">openweathermap.org</a>.
+                Voliteľné: pre mapové vrstvy oblačnosti, teploty a zrážok vložte kľúč z <a href="https://home.openweathermap.org/api_keys" target="_blank" rel="noreferrer" className="text-cyan-400 hover:underline">openweathermap.org</a>.
               </p>
-              <input 
-                type="text" 
+              <input
+                type="text"
                 value={tempKey}
                 onChange={(e) => setTempKey(e.target.value)}
                 placeholder="OWM API Kľúč"
@@ -251,41 +299,39 @@ export default function Mapa() {
             </div>
 
             <div className="mb-6">
-              <h3 className="font-semibold text-cyan-300 mb-2">2. XWeather / AerisWeather (Dáta po kliknutí)</h3>
+              <h3 className="font-semibold text-cyan-300 mb-2">2. XWeather / AerisWeather (Voliteľný radar)</h3>
               <p className="text-xs text-slate-400 mb-2">
-                Pre načítanie konkrétnych dát o počasí po kliknutí na mapu zadajte Client ID a Secret.
+                Bez XWeather kľúčov mapa automaticky používa bezplatný zdroj Open-Meteo.
               </p>
-              <input 
-                type="text" 
+              <input
+                type="text"
                 value={tempXId}
                 onChange={(e) => setTempXId(e.target.value)}
                 placeholder="XWeather Client ID"
                 className="w-full bg-[#0a0a12] border border-cyan-900 focus:border-cyan-500 rounded-lg px-3 py-2 text-white outline-none mb-2 text-sm"
               />
-              <input 
-                type="text" 
+              <input
+                type="text"
                 value={tempXSecret}
                 onChange={(e) => setTempXSecret(e.target.value)}
                 placeholder="XWeather Client Secret"
                 className="w-full bg-[#0a0a12] border border-cyan-900 focus:border-cyan-500 rounded-lg px-3 py-2 text-white outline-none text-sm"
               />
             </div>
-            
+
             <div className="flex justify-end gap-3">
-              {apiKey && (
-                <button 
-                  onClick={() => setIsKeyModalOpen(false)}
-                  className="px-4 py-2 rounded-lg text-slate-400 hover:bg-white/5 transition-colors"
-                >
-                  Zrušiť
-                </button>
-              )}
-              <button 
+              <button
+                onClick={() => setIsKeyModalOpen(false)}
+                className="px-4 py-2 rounded-lg text-slate-400 hover:bg-white/5 transition-colors"
+              >
+                Zavrieť
+              </button>
+              <button
                 onClick={handleSaveKey}
                 className="px-4 py-2 bg-cyan-600 hover:bg-cyan-500 text-black font-bold rounded-lg transition-colors flex items-center gap-2 disabled:opacity-50"
               >
                 <Save size={18} />
-                Uložiť a spustiť
+                Uložiť
               </button>
             </div>
           </div>

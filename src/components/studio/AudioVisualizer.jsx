@@ -13,6 +13,8 @@ export default function AudioVisualizer() {
   const analyserRef = useRef(null);
   const animFrameRef = useRef(null);
   const fileInputRef = useRef(null);
+  const bgImgObjRef = useRef(null);
+  const [bgVersion, setBgVersion] = useState(0);
 
   useEffect(() => {
     return () => {
@@ -21,6 +23,22 @@ export default function AudioVisualizer() {
       if (audioContextRef.current && audioContextRef.current.state !== 'closed') audioContextRef.current.close();
     };
   }, []);
+
+  useEffect(() => {
+    if (!bgImage) {
+      bgImgObjRef.current = null;
+      return;
+    }
+    const img = new Image();
+    img.src = bgImage;
+    img.onload = () => {
+      bgImgObjRef.current = img;
+      setBgVersion((v) => v + 1);
+    };
+    return () => {
+      URL.revokeObjectURL(bgImage);
+    };
+  }, [bgImage]);
 
   const startRecording = async () => {
     try {
@@ -70,11 +88,8 @@ export default function AudioVisualizer() {
     const w = canvas.width;
     const h = canvas.height;
 
-    // Background
-    if (bgImage) {
-      const img = new Image();
-      img.src = bgImage;
-      img.onload = () => ctx.drawImage(img, 0, 0, w, h);
+    if (bgImgObjRef.current) {
+      ctx.drawImage(bgImgObjRef.current, 0, 0, w, h);
     } else {
       ctx.fillStyle = '#09090b';
       ctx.fillRect(0, 0, w, h);
@@ -99,7 +114,7 @@ export default function AudioVisualizer() {
       ctx.fillStyle = gradient;
       ctx.fillRect(20 + i * barWidth, h - 40 - height, barWidth - 2, height);
     }
-  }, [audioLevel, isRecording, bgImage]);
+  }, [audioLevel, isRecording, bgVersion]);
 
   return (
     <div className="max-w-2xl mx-auto space-y-6">

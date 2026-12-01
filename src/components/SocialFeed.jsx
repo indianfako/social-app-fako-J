@@ -6,7 +6,7 @@ import PostCard from '@/components/PostCard';
 
 const PAGE_SIZE = 10;
 
-export default function SocialFeed() {
+export default function SocialFeed({ searchQuery = '' }) {
   const sentinelRef = useRef(null);
 
   const {
@@ -41,7 +41,14 @@ export default function SocialFeed() {
     return () => observer.disconnect();
   }, [handleIntersect]);
 
-  const allPosts = data?.pages?.flatMap(p => p.posts) || [];
+  const rawPosts = data?.pages?.flatMap(p => p.posts) || [];
+  const q = searchQuery.trim().toLowerCase();
+  const allPosts = q
+    ? rawPosts.filter((p) =>
+        p.content?.toLowerCase().includes(q) ||
+        p.author_name?.toLowerCase().includes(q)
+      )
+    : rawPosts;
 
   if (status === 'pending') {
     return (
@@ -75,7 +82,9 @@ export default function SocialFeed() {
   if (allPosts.length === 0) {
     return (
       <div className="text-center py-12">
-        <p className="text-slate-500 text-sm">Zatiaľ žiadne príspevky. Buď prvý!</p>
+        <p className="text-slate-500 text-sm">
+          {q ? 'Žiadne príspevky nezodpovedajú hľadaniu.' : 'Zatiaľ žiadne príspevky. Buď prvý!'}
+        </p>
       </div>
     );
   }

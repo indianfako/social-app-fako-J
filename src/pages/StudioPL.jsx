@@ -1,10 +1,10 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
-  Mic, Cpu, Download, Radio, ChevronLeft,
+  Mic, Cpu, Download, Radio, ChevronLeft, Tv,
   LayoutDashboard, Activity, Video, Music, Type,
-  Image as ImageIcon, Wand2, Settings, Save
+  Image as ImageIcon, Wand2, Settings, Save, Check
 } from 'lucide-react';
 import RecordingStudio from '@/components/studio/RecordingStudio';
 import AudioTracks from '@/components/studio/AudioTracks';
@@ -16,9 +16,11 @@ import SubtitlesManager from '@/components/studio/SubtitlesManager';
 import AssetsManager from '@/components/studio/AssetsManager';
 import AIStylist from '@/components/studio/AIStylist';
 import SettingsPanel from '@/components/studio/SettingsPanel';
+import TvPlMatrixStudio from '@/components/studio/TvPlMatrixStudio';
 
 const NAV_ITEMS = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { id: 'tvpl', label: 'TV PL Matrix', icon: Tv },
   { id: 'record', label: 'Podcast Studio', icon: Mic },
   { id: 'ai', label: 'AI Podcast Engine', icon: Cpu },
   { id: 'visualizer', label: 'Audio Visualizer', icon: Activity },
@@ -31,11 +33,72 @@ const NAV_ITEMS = [
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
+const PROJECT_KEY = 'cm_studio_project_v1';
+
 export default function StudioPL() {
-  const [activeTab, setActiveTab] = useState('record');
+  const [searchParams] = useSearchParams();
+  const initialTab = searchParams.get('tab');
+  const [activeTab, setActiveTab] = useState(
+    NAV_ITEMS.some((i) => i.id === initialTab) ? initialTab : 'record'
+  );
+
+  useEffect(() => {
+    const requested = searchParams.get('tab');
+    if (requested && NAV_ITEMS.some((i) => i.id === requested)) {
+      setActiveTab(requested);
+    }
+  }, [searchParams]);
+
+  const [projectTitle, setProjectTitle] = useState(() => {
+    try {
+      const saved = localStorage.getItem(PROJECT_KEY);
+      if (saved) return JSON.parse(saved).title || 'Podcast Epizóda V3';
+    } catch { /* ignore */ }
+    return 'Podcast Epizóda V3';
+  });
+  const [savedNotice, setSavedNotice] = useState(false);
+
+  const collectProjectBundle = () => {
+    const safeParse = (k, fallback) => {
+      try {
+        const raw = localStorage.getItem(k);
+        return raw ? JSON.parse(raw) : fallback;
+      } catch {
+        return fallback;
+      }
+    };
+    return {
+      title: projectTitle.trim() || 'Podcast Epizóda V3',
+      updatedAt: new Date().toISOString(),
+      tracks: safeParse('cm_studio_tracks_v1', []),
+      subtitles: safeParse('cm_studio_subtitles_v1', []),
+      settings: safeParse('cm_studio_settings_v1', {}),
+    };
+  };
+
+  const handleSaveProject = () => {
+    try {
+      const bundle = collectProjectBundle();
+      localStorage.setItem(PROJECT_KEY, JSON.stringify(bundle));
+      setSavedNotice(true);
+      setTimeout(() => setSavedNotice(false), 2000);
+    } catch { /* ignore */ }
+  };
+
+  const handleExportProject = () => {
+    const bundle = collectProjectBundle();
+    const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${(bundle.title || 'studio-project').replace(/[^a-zA-Z0-9_-]+/g, '_')}.studio.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   const renderContent = () => {
     switch (activeTab) {
+      case 'tvpl': return <TvPlMatrixStudio />;
       case 'record': return <RecordingStudio />;
       case 'ai': return <AIPodcastEngine />;
       case 'visualizer': return <AudioVisualizer />;
@@ -87,13 +150,25 @@ export default function StudioPL() {
             <Mic size={15} className="text-white" />
           </div>
           <span className="font-bold text-white tracking-tight">Studio PL</span>
-          <span className="text-xs text-neutral-500 hidden sm:inline">Project: Untitled Podcast Episode</span>
+          <input
+            type="text"
+            value={projectTitle}
+            onChange={(e) => setProjectTitle(e.target.value)}
+            aria-label="Názov projektu"
+            className="hidden sm:inline-block bg-neutral-900 border border-neutral-800 focus:border-indigo-500 rounded px-2 py-1 text-xs text-neutral-300 outline-none w-48"
+          />
         </div>
         <div className="flex items-center gap-2">
-          <button className="px-3 py-1.5 text-xs font-medium bg-neutral-800 hover:bg-neutral-700 rounded-md flex items-center gap-1.5 text-white transition-colors">
-            <Save size={14} /> <span className="hidden sm:inline">Uložiť</span>
+          <button
+            onClick={handleSaveProject}
+            className="px-3 py-1.5 text-xs font-medium bg-neutral-800 hover:bg-neutral-700 rounded-md flex items-center gap-1.5 text-white transition-colors"
+          >
+            {savedNotice ? <><Check size={14} className="text-emerald-400" /> <span className="hidden sm:inline">Uložené</span></> : <><Save size={14} /> <span className="hidden sm:inline">Uložiť</span></>}
           </button>
-          <button className="px-3 py-1.5 text-xs font-medium bg-indigo-600 hover:bg-indigo-700 text-white rounded-md flex items-center gap-1.5 transition-colors">
+          <button
+            onClick={handleExportProject}
+            className="px-3 py-1.5 text-xs font-medium bg-indigo-600 hover:bg-indigo-700 text-white rounded-md flex items-center gap-1.5 transition-colors"
+          >
             <Download size={14} /> <span className="hidden sm:inline">Export</span>
           </button>
         </div>

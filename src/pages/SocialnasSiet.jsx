@@ -10,6 +10,7 @@ import { MarketplaceModule, EventsModule, FriendsModule, SavedModule, GroupsModu
 import { base44 } from '@/api/base44Client';
 import { useAuth } from '@/lib/AuthContext';
 import { sanitizeUserInput } from '@/utils/security';
+import { extractFirstUrl, parseExternalMediaUrl } from '@/utils/mediaUrl';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
 const SOCIAL_URL = 'https://up-roma-connect.base44.app';
@@ -23,12 +24,15 @@ export default function SocialnasSiet() {
   const [loading, setLoading] = useState(true);
   const [composerOpen, setComposerOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [uploadTab, setUploadTab] = useState('disk');
   const [profileOpen, setProfileOpen] = useState(false);
   const [view, setView] = useState('feed'); 
   const [postContent, setPostContent] = useState('');
   const [postImage, setPostImage] = useState('');
   const [postMediaType, setPostMediaType] = useState('image');
   const [isPosting, setIsPosting] = useState(false);
+  const [postNotice, setPostNotice] = useState(null);
+  const [searchQuery, setSearchQuery] = useState('');
 
   useEffect(() => {
     if (location.state?.prefillPost || location.state?.prefillImage) {
@@ -47,8 +51,18 @@ export default function SocialnasSiet() {
     mutationFn: (data) => base44.entities.Post.create(data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['social-feed'] });
+      queryClient.invalidateQueries({ queryKey: ['social-widget-posts'] });
       setPostContent('');
       setPostImage('');
+      setPostMediaType('image');
+      setPostNotice({ tone: 'success', text: 'Príspevok bol úspešne uverejnený.' });
+      setTimeout(() => setPostNotice(null), 3500);
+    },
+    onError: (err) => {
+      setPostNotice({
+        tone: 'error',
+        text: err?.message ? `Uverejnenie zlyhalo: ${err.message}` : 'Uverejnenie zlyhalo. Skúste znova.',
+      });
     },
   });
 
@@ -68,7 +82,22 @@ export default function SocialnasSiet() {
   const handleCreatePost = async () => {
     if (!postContent.trim() && !postImage) return;
     setIsPosting(true);
+    setPostNotice(null);
     const content = sanitizeUserInput(postContent);
+
+    let resolvedMediaUrl = postImage;
+    let resolvedMediaType = postImage ? postMediaType : 'text';
+
+    if (!resolvedMediaUrl) {
+      const detectedUrl = extractFirstUrl(postContent);
+      if (detectedUrl) {
+        const parsed = parseExternalMediaUrl(detectedUrl, window.location.origin);
+        if (parsed.embedUrl) {
+          resolvedMediaUrl = parsed.embedUrl;
+          resolvedMediaType = parsed.mediaType;
+        }
+      }
+    }
 
     let mood = 'neutral';
     const lower = postContent.toLowerCase();
@@ -80,14 +109,14 @@ export default function SocialnasSiet() {
 
     try {
       await createPostMutation.mutateAsync({
-        content: content || (postMediaType === 'video' ? '📺 Zdieľal video' : '📷 Zdieľal obrázok'),
-        image_url: postImage || undefined,
+        content: content || (resolvedMediaType === 'video' ? '📺 Zdieľal video' : resolvedMediaType === 'link' ? '🔗 Zdieľal odkaz' : '📷 Zdieľal obrázok'),
+        image_url: resolvedMediaUrl || '',
         author_name: user?.full_name || user?.email || 'Anonym',
-        author_avatar: user?.avatar_url || undefined,
+        author_avatar: user?.avatar_url || '',
         likes_count: 0,
         liked_by: [],
         mood,
-        media_type: postImage ? postMediaType : 'text',
+        media_type: resolvedMediaType,
       });
     } catch (err) {
       console.error('Post creation failed:', err);
@@ -103,7 +132,7 @@ export default function SocialnasSiet() {
   );
 
   const RightSidebarContact = ({ name, active }) => (
-    <div className="flex items-center gap-3 p-2 hover:bg-neutral-800 rounded-lg cursor-pointer transition-colors">
+    <div onClick={() => setView('messages')} className="flex items-center gap-3 p-2 hover:bg-neutral-800 rounded-lg cursor-pointer transition-colors">
       <div className="relative">
         <div className="w-8 h-8 rounded-full bg-slate-700 flex items-center justify-center text-xs font-bold text-white uppercase">
           {name.charAt(0)}
@@ -132,7 +161,16 @@ export default function SocialnasSiet() {
           </motion.div>
           <div className="hidden lg:flex items-center bg-[#3A3B3C] rounded-full px-3 py-2 gap-2">
             <Search size={16} className="text-[#B0B3B8]" />
-            <input type="text" placeholder="Hľadať na sieti" className="bg-transparent border-none outline-none text-[15px] w-48 text-[#E4E6EB] placeholder-[#B0B3B8]" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                if (view !== 'feed') setView('feed');
+              }}
+              placeholder="Hľadať na sieti"
+              className="bg-transparent border-none outline-none text-[15px] w-48 text-[#E4E6EB] placeholder-[#B0B3B8]"
+            />
           </div>
         </div>
 
@@ -193,7 +231,7 @@ export default function SocialnasSiet() {
           
           {/* Left Sidebar */}
           <div className="hidden lg:block col-span-1 overflow-y-auto pr-2 pb-10 custom-scrollbar">
-            <div className="flex items-center gap-3 p-2 hover:bg-neutral-800 rounded-lg cursor-pointer transition-colors mb-2">
+            <div onClick={() => setProfileOpen(true)} className="flex items-center gap-3 p-2 hover:bg-neutral-800 rounded-lg cursor-pointer transition-colors mb-2">
               <div className="w-9 h-9 rounded-full bg-cyan-700 flex items-center justify-center font-bold text-white">
                 {user?.full_name?.charAt(0) || 'U'}
               </div>
@@ -241,7 +279,7 @@ export default function SocialnasSiet() {
                 {postImage && (
                   <div className="relative mb-3 rounded-lg overflow-hidden border border-neutral-700 bg-black">
                     {postMediaType === 'video' ? (
-                      postImage.includes('youtube') || postImage.includes('vimeo') ? (
+                      postImage.includes('youtube') || postImage.includes('vimeo') || postImage.includes('tiktok.com/embed') ? (
                         <iframe 
                           src={postImage} 
                           className="w-full aspect-video border-0" 
@@ -252,7 +290,7 @@ export default function SocialnasSiet() {
                         <video src={postImage} controls className="w-full aspect-video object-contain" />
                       )
                     ) : postMediaType === 'link' ? (
-                      <a href={postImage} target="_blank" className="text-cyan-400 p-4 block break-all">{postImage}</a>
+                      <a href={postImage} target="_blank" rel="noopener noreferrer" className="text-cyan-400 p-4 block break-all">{postImage}</a>
                     ) : (
                       <img src={postImage} alt="Preview" className="w-full max-h-60 object-contain" />
                     )}
@@ -262,20 +300,43 @@ export default function SocialnasSiet() {
 
                 <div className="h-px bg-neutral-800 mb-3" />
                 
-                <div className="flex items-center justify-between">
-                  <button onClick={() => setUploadOpen(true)} className="flex-1 flex items-center justify-center gap-2 py-2 hover:bg-neutral-800 rounded-lg transition-colors text-[#B0B3B8] font-medium">
+                <div className="flex items-center justify-between gap-1">
+                  <button
+                    onClick={() => { setUploadTab('youtube'); setUploadOpen(true); }}
+                    className="flex-1 flex items-center justify-center gap-2 py-2 hover:bg-neutral-800 rounded-lg transition-colors text-[#B0B3B8] font-medium"
+                  >
                     <VideoCamera size={20} className="text-red-500" />
-                    <span className="text-[15px]">YouTube</span>
+                    <span className="text-[14px]">Video URL</span>
                   </button>
-                  <button onClick={() => setUploadOpen(true)} className="flex-1 flex items-center justify-center gap-2 py-2 hover:bg-neutral-800 rounded-lg transition-colors text-[#B0B3B8] font-medium">
+                  <button
+                    onClick={() => { setUploadTab('disk'); setUploadOpen(true); }}
+                    className="flex-1 flex items-center justify-center gap-2 py-2 hover:bg-neutral-800 rounded-lg transition-colors text-[#B0B3B8] font-medium"
+                  >
                     <ImageIcon size={20} className="text-green-500" />
-                    <span className="text-[15px]">Fotka/Video</span>
+                    <span className="text-[14px]">Fotka/Video</span>
                   </button>
-                  <button onClick={() => setComposerOpen(true)} className="flex-1 hidden sm:flex items-center justify-center gap-2 py-2 hover:bg-neutral-800 rounded-lg transition-colors text-[#B0B3B8] font-medium">
-                    <Sparkles size={20} className="text-yellow-500" />
-                    <span className="text-[15px]">AI Text</span>
+                  <button
+                    onClick={() => { setUploadTab('link'); setUploadOpen(true); }}
+                    className="flex-1 hidden sm:flex items-center justify-center gap-2 py-2 hover:bg-neutral-800 rounded-lg transition-colors text-[#B0B3B8] font-medium"
+                  >
+                    <Globe size={18} className="text-cyan-400" />
+                    <span className="text-[14px]">Iná sieť</span>
+                  </button>
+                  <button onClick={() => setComposerOpen(true)} className="flex-1 hidden md:flex items-center justify-center gap-2 py-2 hover:bg-neutral-800 rounded-lg transition-colors text-[#B0B3B8] font-medium">
+                    <Sparkles size={18} className="text-yellow-500" />
+                    <span className="text-[14px]">AI Text</span>
                   </button>
                 </div>
+
+                {postNotice && (
+                  <p className={`mt-2 text-xs px-3 py-2 rounded-lg ${
+                    postNotice.tone === 'error'
+                      ? 'bg-red-950/50 text-red-300 border border-red-900/60'
+                      : 'bg-emerald-950/50 text-emerald-300 border border-emerald-900/60'
+                  }`}>
+                    {postNotice.text}
+                  </p>
+                )}
 
                 {(postContent.trim() || postImage) && (
                   <motion.button
@@ -291,7 +352,7 @@ export default function SocialnasSiet() {
               </div>
 
                   {/* Feed */}
-                  <SocialFeed />
+                  <SocialFeed searchQuery={searchQuery} />
                 </>
               ) : view === 'marketplace' ? <MarketplaceModule />
                 : view === 'events' ? <EventsModule />
@@ -340,7 +401,17 @@ export default function SocialnasSiet() {
 
       {/* Modals */}
       <AIPostComposer isOpen={composerOpen} onClose={() => setComposerOpen(false)} />
-      <SocialMediaUpload isOpen={uploadOpen} onClose={() => setUploadOpen(false)} onImageUploaded={(file) => { setPostImage(file.url); setPostMediaType((file.embed || file.type?.startsWith('video')) ? 'video' : (file.type === 'link' ? 'link' : 'image')); setUploadOpen(false); }} />
+      <SocialMediaUpload
+        isOpen={uploadOpen}
+        initialTab={uploadTab}
+        onClose={() => setUploadOpen(false)}
+        onImageUploaded={(file) => {
+          setPostImage(file.url);
+          const nextType = file.mediaType || ((file.embed || file.type?.startsWith('video')) ? 'video' : (file.type === 'link' ? 'link' : 'image'));
+          setPostMediaType(nextType);
+          setUploadOpen(false);
+        }}
+      />
       <ProfileSettings isOpen={profileOpen} onClose={() => setProfileOpen(false)} />
 
       <style>{`

@@ -6,13 +6,22 @@ const toSnakeCase = (str) => {
 	return str.replace(/([A-Z])/g, '_$1').toLowerCase();
 }
 
+const INVALID_PARAM_VALUES = new Set(['null', 'undefined', 'YOUR_PERSONAL_ACCESS_TOKEN']);
+
+const normalizeParamValue = (val) => {
+	if (typeof val !== 'string') return null;
+	const trimmed = val.trim();
+	if (!trimmed || INVALID_PARAM_VALUES.has(trimmed)) return null;
+	return trimmed;
+};
+
 const getAppParamValue = (paramName, { defaultValue = undefined, removeFromUrl = false } = {}) => {
 	if (isNode) {
-		return defaultValue;
+		return normalizeParamValue(defaultValue);
 	}
 	const storageKey = `base44_${toSnakeCase(paramName)}`;
 	const urlParams = new URLSearchParams(window.location.search);
-	const searchParam = urlParams.get(paramName);
+	const searchParam = normalizeParamValue(urlParams.get(paramName));
 	if (removeFromUrl) {
 		urlParams.delete(paramName);
 		const newUrl = `${window.location.pathname}${urlParams.toString() ? `?${urlParams.toString()}` : ""
@@ -23,14 +32,16 @@ const getAppParamValue = (paramName, { defaultValue = undefined, removeFromUrl =
 		storage.setItem(storageKey, searchParam);
 		return searchParam;
 	}
-	if (defaultValue) {
-		storage.setItem(storageKey, defaultValue);
-		return defaultValue;
+	const normalizedDefault = normalizeParamValue(defaultValue);
+	if (normalizedDefault) {
+		storage.setItem(storageKey, normalizedDefault);
+		return normalizedDefault;
 	}
-	const storedValue = storage.getItem(storageKey);
+	const storedValue = normalizeParamValue(storage.getItem(storageKey));
 	if (storedValue) {
 		return storedValue;
 	}
+	storage.removeItem(storageKey);
 	return null;
 }
 
