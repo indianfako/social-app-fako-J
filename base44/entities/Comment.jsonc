@@ -1,0 +1,57 @@
+{
+  "name": "Comment",
+  "type": "object",
+  "properties": {
+    "post_id": {
+      "type": "string",
+      "description": "ID pr\u00edspevku, ku ktor\u00e9mu koment\u00e1r patr\u00ed"
+    },
+    "content": {
+      "type": "string",
+      "description": "Text koment\u00e1ra"
+    },
+    "author_name": {
+      "type": "string",
+      "description": "Meno autora koment\u00e1ra"
+    },
+    "author_avatar": {
+      "type": "string",
+      "description": "URL avatara autora"
+    }
+  },
+  "required": [
+    "post_id",
+    "content",
+    "author_name"
+  ],
+  "rls": {
+    "create": {
+      "created_by_id": "{{user.id}}"
+    },
+    "read": {},
+    "update": {
+      "$or": [
+        {
+          "created_by_id": "{{user.id}}"
+        },
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      ]
+    },
+    "delete": {
+      "$or": [
+        {
+          "created_by_id": "{{user.id}}"
+        },
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      ]
+    }
+  }
+}

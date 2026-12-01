@@ -1,0 +1,109 @@
+{
+  "name": "Post",
+  "type": "object",
+  "properties": {
+    "content": {
+      "type": "string",
+      "description": "Text pr\u00edspevku"
+    },
+    "image_url": {
+      "type": "string",
+      "description": "URL prilo\u017een\u00e9ho obr\u00e1zku"
+    },
+    "author_name": {
+      "type": "string",
+      "description": "Meno autora"
+    },
+    "author_avatar": {
+      "type": "string",
+      "description": "URL avatara autora"
+    },
+    "likes_count": {
+      "type": "number",
+      "default": 0,
+      "description": "Po\u010det reakci\u00ed"
+    },
+    "liked_by": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": [],
+      "description": "Zoznam ID pou\u017e\u00edvate\u013eov, ktor\u00ed reagovali"
+    },
+    "reactions": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "enum": [
+          "like",
+          "love",
+          "haha",
+          "wow",
+          "sad",
+          "angry"
+        ]
+      },
+      "default": {},
+      "description": "Mapa user_id -> typ reakcie"
+    },
+    "mood": {
+      "type": "string",
+      "enum": [
+        "happy",
+        "neutral",
+        "sad",
+        "excited",
+        "angry",
+        "calm"
+      ],
+      "default": "neutral",
+      "description": "AI detekovan\u00e1 n\u00e1lada pr\u00edspevku"
+    },
+    "media_type": {
+      "type": "string",
+      "enum": [
+        "text",
+        "image",
+        "video",
+        "link"
+      ],
+      "default": "text",
+      "description": "Typ m\u00e9dia v pr\u00edspevku"
+    }
+  },
+  "required": [
+    "content",
+    "author_name"
+  ],
+  "rls": {
+    "create": {
+      "created_by_id": "{{user.id}}"
+    },
+    "read": {},
+    "update": {
+      "$or": [
+        {
+          "created_by_id": "{{user.id}}"
+        },
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      ]
+    },
+    "delete": {
+      "$or": [
+        {
+          "created_by_id": "{{user.id}}"
+        },
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      ]
+    }
+  }
+}

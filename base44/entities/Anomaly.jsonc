@@ -1,0 +1,68 @@
+{
+  "name": "Anomaly",
+  "type": "object",
+  "properties": {
+    "title": {
+      "type": "string"
+    },
+    "description": {
+      "type": "string"
+    },
+    "latitude": {
+      "type": "number"
+    },
+    "longitude": {
+      "type": "number"
+    },
+    "intensity": {
+      "type": "number",
+      "description": "0-100"
+    },
+    "type": {
+      "type": "string",
+      "enum": [
+        "meteo",
+        "network",
+        "physical",
+        "unknown"
+      ],
+      "default": "unknown"
+    }
+  },
+  "required": [
+    "title",
+    "latitude",
+    "longitude",
+    "intensity"
+  ],
+  "rls": {
+    "create": {
+      "created_by_id": "{{user.id}}"
+    },
+    "read": {},
+    "update": {
+      "$or": [
+        {
+          "created_by_id": "{{user.id}}"
+        },
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      ]
+    },
+    "delete": {
+      "$or": [
+        {
+          "created_by_id": "{{user.id}}"
+        },
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      ]
+    }
+  }
+}

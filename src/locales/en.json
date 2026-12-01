@@ -1,0 +1,17 @@
+{
+  "nav": {
+    "feed": "Feed",
+    "profile": "Profile",
+    "social": "Social Net"
+  },
+  "actions": {
+    "like": "Like",
+    "comment": "Comment"
+  },
+  "home": {
+    "history": "History",
+    "memory": "Memory",
+    "web_search": "Web Search",
+    "ai_post": "AI Post"
+  }
+}

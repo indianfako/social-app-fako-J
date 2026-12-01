@@ -1,0 +1,5 @@
+{
+  "name": "Cybernetic Mind",
+  "description": "AGI.HORIZON V3 — AI Assistant, Meteo Radar, Social Network, Video Translation & Podcast Studio.",
+  "requestFramePermissions": ["microphone", "camera"]
+}

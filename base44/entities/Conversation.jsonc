@@ -1,0 +1,75 @@
+{
+  "name": "Conversation",
+  "type": "object",
+  "properties": {
+    "title": {
+      "type": "string",
+      "description": "N\u00e1zov konverz\u00e1cie"
+    },
+    "messages": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "role": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "files": {
+            "type": "array"
+          },
+          "timestamp": {
+            "type": "string"
+          }
+        }
+      },
+      "description": "Zoznam spr\u00e1v v konverz\u00e1cii"
+    },
+    "ai_mode": {
+      "type": "string",
+      "enum": [
+        "technical",
+        "friendly",
+        "expert",
+        "creative"
+      ],
+      "default": "technical",
+      "description": "Re\u017eim AI komunik\u00e1cie"
+    },
+    "shared_with": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Emaily pou\u017e\u00edvate\u013eov s pr\u00edstupom",
+      "default": []
+    }
+  },
+  "required": [
+    "title",
+    "messages"
+  ],
+  "rls": {
+    "create": {
+      "created_by_id": "{{user.id}}"
+    },
+    "read": {
+      "$or": [
+        {
+          "created_by_id": "{{user.id}}"
+        },
+        {
+          "data.shared_with": "{{user.email}}"
+        }
+      ]
+    },
+    "update": {
+      "created_by_id": "{{user.id}}"
+    },
+    "delete": {
+      "created_by_id": "{{user.id}}"
+    }
+  }
+}

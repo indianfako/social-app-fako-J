@@ -1,0 +1,17 @@
+{
+  "nav": {
+    "feed": "Príspevky",
+    "profile": "Profil",
+    "social": "Soc. Sieť"
+  },
+  "actions": {
+    "like": "Páči sa mi to",
+    "comment": "Komentovať"
+  },
+  "home": {
+    "history": "História",
+    "memory": "Pamäť",
+    "web_search": "Web Search",
+    "ai_post": "AI Post"
+  }
+}

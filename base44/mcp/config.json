@@ -1,0 +1,17 @@
+{
+  "auth": "oauth",
+  "tools": {
+    "entity_overrides": {
+      "Anomaly": { "operations": [] },
+      "Post": { "operations": [] },
+      "Comment": { "operations": [] },
+      "MarketplaceItem": { "operations": [] },
+      "SocialEvent": { "operations": [] },
+      "AppSecret": { "operations": [] },
+      "DirectMessage": { "operations": [] },
+      "Memory": { "operations": [] },
+      "Conversation": { "operations": [] },
+      "User": { "operations": [] }
+    }
+  }
+}

@@ -1,0 +1,52 @@
+{
+  "name": "Memory",
+  "type": "object",
+  "properties": {
+    "key": {
+      "type": "string",
+      "description": "K\u013e\u00fa\u010d pam\u00e4te (napr. 'user_preference', 'important_fact')"
+    },
+    "value": {
+      "type": "string",
+      "description": "Hodnota ulo\u017een\u00e1 v pam\u00e4ti"
+    },
+    "category": {
+      "type": "string",
+      "enum": [
+        "preference",
+        "fact",
+        "context",
+        "task",
+        "other"
+      ],
+      "default": "other",
+      "description": "Kateg\u00f3ria pam\u00e4te"
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Tagy pre vyh\u013ead\u00e1vanie",
+      "default": []
+    }
+  },
+  "required": [
+    "key",
+    "value"
+  ],
+  "rls": {
+    "create": {
+      "created_by_id": "{{user.id}}"
+    },
+    "read": {
+      "created_by_id": "{{user.id}}"
+    },
+    "update": {
+      "created_by_id": "{{user.id}}"
+    },
+    "delete": {
+      "created_by_id": "{{user.id}}"
+    }
+  }
+}
