@@ -1,5 +1,6 @@
 import { createClient } from '@base44/sdk';
 import { appParams } from '@/lib/app-params';
+import { saveLocalMediaFile } from '@/utils/mediaStore';
 
 const { appId, token, functionsVersion, appBaseUrl } = appParams;
 
@@ -215,6 +216,17 @@ const SEED_DATA = {
 
 async function fileToPersistentUrl(file) {
   if (!file) return '';
+  const isVideoOrAudio =
+    file.type?.startsWith('video/') ||
+    file.type?.startsWith('audio/') ||
+    /\.(mp4|webm|mov|m4v|mkv|avi|ogv|mp3|wav|ogg|m4a)$/i.test(file.name || '');
+
+  // Never base64-encode videos/audio or large files; stream-store natively in IndexedDB.
+  if (isVideoOrAudio || file.size > 1.5 * 1024 * 1024) {
+    const { mediaRef } = await saveLocalMediaFile(file);
+    return mediaRef || URL.createObjectURL(file);
+  }
+
   if (file.type?.startsWith('image/') && file.size > 400 * 1024 && typeof document !== 'undefined') {
     try {
       const objectUrl = URL.createObjectURL(file);
@@ -234,10 +246,11 @@ async function fileToPersistentUrl(file) {
       URL.revokeObjectURL(objectUrl);
       return canvas.toDataURL('image/jpeg', 0.82);
     } catch {
-      // fall through to FileReader
+      // fall through to IndexedDB
     }
   }
-  if (file.size <= 3 * 1024 * 1024 && typeof FileReader !== 'undefined') {
+
+  if (file.size <= 400 * 1024 && typeof FileReader !== 'undefined') {
     try {
       return await new Promise((resolve, reject) => {
         const reader = new FileReader();
@@ -246,10 +259,12 @@ async function fileToPersistentUrl(file) {
         reader.readAsDataURL(file);
       });
     } catch {
-      // fall back to object URL
+      // fall through to IndexedDB
     }
   }
-  return URL.createObjectURL(file);
+
+  const { mediaRef } = await saveLocalMediaFile(file);
+  return mediaRef || URL.createObjectURL(file);
 }
 
 function createLocalBase44Client() {
@@ -518,12 +533,16 @@ function createLocalBase44Client() {
           url: 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=',
         };
       },
-      async UploadFile({ file }) {
+      async UploadFile({ file, onProgress }) {
+        if (typeof onProgress === 'function') onProgress(25);
         const file_url = await fileToPersistentUrl(file);
+        if (typeof onProgress === 'function') onProgress(100);
         return { file_url };
       },
-      async UploadPublicFile({ file }) {
+      async UploadPublicFile({ file, onProgress }) {
+        if (typeof onProgress === 'function') onProgress(25);
         const file_url = await fileToPersistentUrl(file);
+        if (typeof onProgress === 'function') onProgress(100);
         return { file_url };
       },
       async TranscribeAudio() {
@@ -845,6 +864,51 @@ function wrapRemoteClient(remoteClient) {
     }
   );
 
+  const uploadFormWithProgress = (path, formData, onProgress) =>
+    new Promise((resolve, reject) => {
+      const url = path.startsWith('http') ? path : `${apiBaseUrl}${path}`;
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', url, true);
+      xhr.timeout = 25000;
+      const headers = buildHeaders({});
+      Object.entries(headers).forEach(([k, v]) => {
+        if (k.toLowerCase() !== 'content-type' && v !== undefined) {
+          xhr.setRequestHeader(k, v);
+        }
+      });
+      if (xhr.upload && typeof onProgress === 'function') {
+        xhr.upload.onprogress = (ev) => {
+          if (ev.lengthComputable && ev.total > 0) {
+            onProgress(Math.min(99, Math.round((ev.loaded / ev.total) * 100)));
+          }
+        };
+      }
+      xhr.onload = () => {
+        let parsed = null;
+        try {
+          parsed = JSON.parse(xhr.responseText || '{}');
+        } catch {
+          parsed = xhr.responseText;
+        }
+        if (xhr.status >= 200 && xhr.status < 300) {
+          if (typeof onProgress === 'function') onProgress(100);
+          resolve(parsed);
+        } else {
+          const err = new Error((parsed && (parsed.message || parsed.detail)) || `HTTP ${xhr.status}`);
+          err.status = xhr.status;
+          err.data = parsed;
+          reject(err);
+        }
+      };
+      xhr.onerror = () => reject(new Error('Network error during upload'));
+      xhr.ontimeout = () => {
+        const err = new Error('Upload timeout');
+        err.status = 408;
+        reject(err);
+      };
+      xhr.send(formData);
+    });
+
   const coreIntegrations = new Proxy(
     {},
     {
@@ -854,6 +918,21 @@ function wrapRemoteClient(remoteClient) {
         }
         const localFn = localBase44Client.integrations.Core[endpointName];
         return async (data) => {
+          const onProgress = typeof data?.onProgress === 'function' ? data.onProgress : null;
+          const uploadFileObj = data?.file instanceof File ? data.file : null;
+          const isLargeMediaUpload =
+            (endpointName === 'UploadFile' || endpointName === 'UploadPublicFile') &&
+            uploadFileObj &&
+            (uploadFileObj.size > 15 * 1024 * 1024 ||
+              (uploadFileObj.type?.startsWith('video/') && uploadFileObj.size > 10 * 1024 * 1024));
+
+          if (isLargeMediaUpload && typeof localFn === 'function') {
+            if (onProgress) onProgress(35);
+            const result = await localFn({ file: uploadFileObj });
+            if (onProgress) onProgress(100);
+            return result;
+          }
+
           try {
             const hasFile =
               data instanceof FormData ||
@@ -862,20 +941,22 @@ function wrapRemoteClient(remoteClient) {
               const formData = data instanceof FormData ? data : new FormData();
               if (!(data instanceof FormData)) {
                 Object.keys(data).forEach((key) => {
+                  if (key === 'onProgress') return;
                   const val = data[key];
                   if (val instanceof File) {
                     formData.append(key, val, val.name);
                   } else if (typeof val === 'object' && val !== null) {
                     formData.append(key, JSON.stringify(val));
-                  } else if (val !== undefined) {
+                  } else if (val !== undefined && typeof val !== 'function') {
                     formData.append(key, val);
                   }
                 });
               }
-              return await remoteFetchJson(`/apps/${resolvedAppId}/integration-endpoints/Core/${endpointName}`, {
-                method: 'POST',
-                body: formData,
-              });
+              return await uploadFormWithProgress(
+                `/apps/${resolvedAppId}/integration-endpoints/Core/${endpointName}`,
+                formData,
+                onProgress
+              );
             }
             return await remoteFetchJson(`/apps/${resolvedAppId}/integration-endpoints/Core/${endpointName}`, {
               method: 'POST',
@@ -883,8 +964,15 @@ function wrapRemoteClient(remoteClient) {
               body: JSON.stringify(data ?? {}),
             });
           } catch (err) {
-            if (typeof localFn === 'function' && (shouldFallback(err) || err?.status === 404)) {
-              return localFn(data);
+            const fallbackStatuses = [400, 401, 403, 404, 408, 413, 415];
+            if (
+              typeof localFn === 'function' &&
+              (shouldFallback(err) || fallbackStatuses.includes(err?.status))
+            ) {
+              if (onProgress) onProgress(80);
+              const res = await localFn(data);
+              if (onProgress) onProgress(100);
+              return res;
             }
             throw err;
           }

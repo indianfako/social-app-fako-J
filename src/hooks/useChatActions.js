@@ -265,18 +265,19 @@ export function useChatActions({ user, memories, aiMode, webSearchEnabled, saveC
         return;
       }
       const postText = cleanInput.replace(new RegExp(SOCIAL_KEYWORDS.join('|'), 'gi'), '').trim();
-      const imageFile = uploadedFiles.find(f => f.type?.startsWith('image'));
+      const mediaFile = uploadedFiles.find(f => f.type?.startsWith('image') || f.type?.startsWith('video'));
+      const isVideo = Boolean(mediaFile?.type?.startsWith('video'));
       setChat(prev => [...prev, { role: 'user', text: cleanInput, files: uploadedFiles }]);
       setInput('');
       setUploadedFiles([]);
       setIsAITyping(true);
       try {
         await base44.entities.Post.create({
-          content: postText || (imageFile ? '📷 Zdieľal obrázok z Terminálu' : 'Nová aktualizácia z Terminálu'),
-          image_url: imageFile ? imageFile.url : "",
+          content: postText || (mediaFile ? (isVideo ? '📺 Zdieľal video z Terminálu' : '📷 Zdieľal obrázok z Terminálu') : 'Nová aktualizácia z Terminálu'),
+          image_url: mediaFile ? mediaFile.url : "",
           author_name: user.full_name || user.email.split('@')[0],
           author_avatar: "",
-          media_type: imageFile ? "image" : "text",
+          media_type: mediaFile ? (isVideo ? "video" : "image") : "text",
           mood: "excited"
         });
         setIsAITyping(false);

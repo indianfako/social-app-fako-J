@@ -1,6 +1,8 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { motion } from 'framer-motion';
-import { Play, Pause, SkipBack, SkipForward, Scissors, Trash2, Undo2, Redo2, Plus, ZoomIn, ZoomOut, Monitor, Video as VideoIcon, Music } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { Play, Pause, SkipBack, SkipForward, Scissors, Trash2, Undo2, Redo2, Plus, ZoomIn, ZoomOut, Monitor, Video as VideoIcon, Music, Share2 } from 'lucide-react';
+import { saveLocalMediaFile } from '@/utils/mediaStore';
 
 const EFFECT_FILTERS = {
   Blur: 'blur(3px)',
@@ -11,9 +13,24 @@ const EFFECT_FILTERS = {
   Brightness: 'brightness(1.3)',
 };
 
+function formatTime(secs) {
+  if (!Number.isFinite(secs) || secs < 0) return '0:00';
+  const total = Math.floor(secs);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
 export default function VideoEditor() {
+  const navigate = useNavigate();
   const [isPlaying, setIsPlaying] = useState(false);
   const [uploadedVideo, setUploadedVideo] = useState(null);
+  const [videoFile, setVideoFile] = useState(null);
+  const [isSharing, setIsSharing] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
   const [videoName, setVideoName] = useState('Interview_01');
   const [fps, setFps] = useState('30');
   const [activeTab, setActiveTab] = useState('properties');
@@ -28,26 +45,58 @@ export default function VideoEditor() {
   ]);
   const videoRef = useRef(null);
   const fileInputRef = useRef(null);
+  const uploadedVideoRef = useRef(null);
+  uploadedVideoRef.current = uploadedVideo;
+
+  useEffect(() => {
+    return () => {
+      if (uploadedVideoRef.current) URL.revokeObjectURL(uploadedVideoRef.current);
+    };
+  }, []);
 
   const handleUpload = (e) => {
     const file = e.target.files?.[0];
     if (file) {
       if (uploadedVideo) URL.revokeObjectURL(uploadedVideo);
       setUploadedVideo(URL.createObjectURL(file));
+      setVideoFile(file);
       setVideoName(file.name.replace(/\.[^/.]+$/, ''));
       setIsPlaying(false);
+      setCurrentTime(0);
+      setDuration(0);
     }
+    e.target.value = '';
+  };
+
+  const handleShareToSocial = async () => {
+    if (!videoFile || isSharing) return;
+    setIsSharing(true);
+    try {
+      const { mediaRef } = await saveLocalMediaFile(videoFile);
+      navigate('/socialna-siet', {
+        state: {
+          prefillImage: mediaRef,
+          prefillMediaType: 'video',
+          prefillPost: videoName,
+        },
+      });
+    } catch (err) {
+      console.error('Share to social failed:', err);
+    }
+    setIsSharing(false);
   };
 
   const togglePlay = () => {
     if (!videoRef.current) return;
     if (isPlaying) { videoRef.current.pause(); setIsPlaying(false); }
-    else { videoRef.current.play(); setIsPlaying(true); }
+    else { videoRef.current.play().catch(() => {}); setIsPlaying(true); }
   };
 
   const seekBy = (delta) => {
     if (!videoRef.current) return;
-    videoRef.current.currentTime = Math.max(0, Math.min(videoRef.current.duration || 0, videoRef.current.currentTime + delta));
+    const next = Math.max(0, Math.min(videoRef.current.duration || 0, videoRef.current.currentTime + delta));
+    videoRef.current.currentTime = next;
+    setCurrentTime(next);
   };
 
   const addCutMarker = () => {
@@ -60,7 +109,10 @@ export default function VideoEditor() {
   const resetClip = () => {
     if (uploadedVideo) URL.revokeObjectURL(uploadedVideo);
     setUploadedVideo(null);
+    setVideoFile(null);
     setIsPlaying(false);
+    setCurrentTime(0);
+    setDuration(0);
     setActiveEffects([]);
     setCutMarkers([]);
   };
@@ -108,6 +160,11 @@ export default function VideoEditor() {
           <button onClick={() => setZoom(z => Math.min(100, z + 15))} title="Priblížiť timeline" className="p-2 text-neutral-400 hover:text-white hover:bg-neutral-800 rounded transition-colors"><ZoomIn size={16} /></button>
           <button onClick={() => setZoom(z => Math.max(25, z - 15))} title="Oddialiť timeline" className="p-2 text-neutral-400 hover:text-white hover:bg-neutral-800 rounded transition-colors"><ZoomOut size={16} /></button>
           <div className="flex-1" />
+          {videoFile && (
+            <button onClick={handleShareToSocial} disabled={isSharing} className="flex items-center gap-1.5 px-3 py-1.5 bg-cyan-600 hover:bg-cyan-700 disabled:opacity-60 text-white text-xs font-bold rounded-lg cursor-pointer transition-colors">
+              <Share2 size={14} /> {isSharing ? 'Pripravujem...' : 'Zdieľať na sieť'}
+            </button>
+          )}
           <button onClick={() => fileInputRef.current?.click()} className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg cursor-pointer transition-colors">
             <Plus size={14} /> Nahrať Video
           </button>
@@ -125,8 +182,12 @@ export default function VideoEditor() {
               <video
                 ref={videoRef}
                 src={uploadedVideo}
+                preload="metadata"
+                playsInline
                 style={{ filter: cssFilter || undefined }}
                 className="w-full h-full object-contain transition-all"
+                onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 0)}
+                onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime || 0)}
                 onEnded={() => setIsPlaying(false)}
               />
             ) : (
@@ -137,7 +198,26 @@ export default function VideoEditor() {
             )}
             {/* Controls overlay */}
             {uploadedVideo && (
-              <div className="absolute bottom-0 left-0 right-0 p-4 bg-gradient-to-t from-black/90 to-transparent opacity-0 group-hover:opacity-100 transition-opacity">
+              <div className="absolute bottom-0 left-0 right-0 p-4 bg-gradient-to-t from-black/90 to-transparent opacity-0 group-hover:opacity-100 transition-opacity space-y-2">
+                {duration > 0 && (
+                  <div className="flex items-center gap-2 text-[11px] font-mono text-slate-300">
+                    <span>{formatTime(currentTime)}</span>
+                    <input
+                      type="range"
+                      min="0"
+                      max={duration}
+                      step="0.1"
+                      value={currentTime}
+                      onChange={(e) => {
+                        const t = parseFloat(e.target.value);
+                        if (videoRef.current) videoRef.current.currentTime = t;
+                        setCurrentTime(t);
+                      }}
+                      className="flex-1 accent-indigo-500 h-1 cursor-pointer"
+                    />
+                    <span>{formatTime(duration)}</span>
+                  </div>
+                )}
                 <div className="flex items-center justify-center gap-4">
                   <button onClick={() => seekBy(-5)} className="text-white hover:text-indigo-400" title="-5s"><SkipBack size={20} /></button>
                   <button onClick={togglePlay} className="text-white hover:text-indigo-400">{isPlaying ? <Pause size={24} /> : <Play size={24} />}</button>

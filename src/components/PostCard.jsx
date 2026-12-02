@@ -6,6 +6,7 @@ import { base44 } from '@/api/base44Client';
 import { useAuth } from '@/lib/AuthContext';
 import CommentSection from '@/components/CommentSection';
 import { parseExternalMediaUrl } from '@/utils/mediaUrl';
+import { getLocalMediaFile, isLocalMediaRef, useResolvedMediaUrl } from '@/utils/mediaStore';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -50,8 +51,10 @@ export default function PostCard({ post }) {
   const [showReactions, setShowReactions] = useState(false);
   const [showComments, setShowComments] = useState(false);
   const [mediaError, setMediaError] = useState(false);
+  const [shareFeedback, setShareFeedback] = useState('');
   const reactionTimeout = useRef(null);
 
+  const resolvedMediaUrl = useResolvedMediaUrl(post.image_url);
   const parsedMedia = post.image_url
     ? parseExternalMediaUrl(post.image_url, typeof window !== 'undefined' ? window.location.origin : '')
     : null;
@@ -178,7 +181,11 @@ export default function PostCard({ post }) {
   });
 
   const handleSharePlatform = async (platform) => {
-    const url = encodeURIComponent(window.location.href);
+    const shareTargetUrl =
+      post.image_url && !isLocalMediaRef(post.image_url) && !post.image_url.startsWith('data:')
+        ? post.image_url
+        : window.location.href;
+    const url = encodeURIComponent(shareTargetUrl);
     const text = encodeURIComponent(post.content?.slice(0, 100) || 'Pozri si tento príspevok na UP Roma Connect');
 
     let shareUrl = '';
@@ -196,14 +203,52 @@ export default function PostCard({ post }) {
         shareUrl = `mailto:?subject=Zaujímavý príspevok na UP Roma Connect&body=${text}%20${url}`;
         break;
       case 'copy':
-        navigator.clipboard?.writeText(window.location.href);
-        return;
-      case 'native':
-        const shareData = { title: 'UP Roma Connect', text: post.content?.slice(0, 100), url: window.location.href };
-        if (navigator.share) {
-          try { await navigator.share(shareData); } catch (e) {}
+        try {
+          await navigator.clipboard?.writeText(shareTargetUrl);
+          setShareFeedback('Odkaz skopírovaný');
+          setTimeout(() => setShareFeedback(''), 2500);
+        } catch {
+          // ignore
         }
         return;
+      case 'native': {
+        if (navigator.share) {
+          try {
+            if (isLocalMediaRef(post.image_url)) {
+              const meta = await getLocalMediaFile(post.image_url);
+              if (meta?.blob) {
+                const file = new File([meta.blob], meta.name || 'media', {
+                  type: meta.type || meta.blob.type || 'application/octet-stream',
+                });
+                if (navigator.canShare?.({ files: [file] })) {
+                  await navigator.share({
+                    title: 'UP Roma Connect',
+                    text: post.content?.slice(0, 120) || 'Médium',
+                    files: [file],
+                  });
+                  return;
+                }
+              }
+            }
+            await navigator.share({
+              title: 'UP Roma Connect',
+              text: post.content?.slice(0, 100),
+              url: shareTargetUrl,
+            });
+            return;
+          } catch {
+            // fallback to clipboard
+          }
+        }
+        try {
+          await navigator.clipboard?.writeText(shareTargetUrl);
+          setShareFeedback('Skopírované na zdieľanie');
+          setTimeout(() => setShareFeedback(''), 2500);
+        } catch {
+          // ignore
+        }
+        return;
+      }
     }
     if (shareUrl) window.open(shareUrl, '_blank', 'width=600,height=400');
   };
@@ -264,13 +309,20 @@ export default function PostCard({ post }) {
               {savedRecord ? 'Odstrániť z uložených' : 'Uložiť príspevok'}
             </DropdownMenuItem>
 
-            {post.image_url && (
+            {(resolvedMediaUrl || post.image_url) && (
               <DropdownMenuItem
-                onClick={() => {
+                onClick={async () => {
+                  const meta = isLocalMediaRef(post.image_url)
+                    ? await getLocalMediaFile(post.image_url)
+                    : null;
+                  const href = resolvedMediaUrl || post.image_url;
+                  if (!href) return;
                   const link = document.createElement('a');
-                  link.href = post.image_url;
-                  link.download = `download-${post.id}`;
-                  link.target = '_blank';
+                  link.href = href;
+                  link.download = meta?.name || `download-${post.id}`;
+                  if (!href.startsWith('blob:') && !href.startsWith('data:')) {
+                    link.target = '_blank';
+                  }
                   document.body.appendChild(link);
                   link.click();
                   document.body.removeChild(link);
@@ -307,7 +359,7 @@ export default function PostCard({ post }) {
       {/* Media Content */}
       {post.image_url && mediaError && (
         <a
-          href={post.image_url}
+          href={resolvedMediaUrl || post.image_url}
           target="_blank"
           rel="noopener noreferrer"
           className="w-full bg-[#3A3B3C] hover:bg-[#4E4F50] transition-colors p-4 flex items-center justify-between gap-3 text-cyan-400"
@@ -332,14 +384,19 @@ export default function PostCard({ post }) {
               allowFullScreen
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
             />
-          ) : (
+          ) : resolvedMediaUrl ? (
             <video
-              src={post.image_url}
+              src={resolvedMediaUrl}
               controls
+              preload="metadata"
               playsInline
               onError={() => setMediaError(true)}
               className="w-full h-full absolute inset-0 object-contain"
             />
+          ) : (
+            <div className="w-full h-full absolute inset-0 flex items-center justify-center text-xs text-slate-400">
+              Načítavam video...
+            </div>
           )}
         </div>
       )}
@@ -363,14 +420,24 @@ export default function PostCard({ post }) {
 
       {post.image_url && !mediaError && effectiveMediaType === 'image' && (
         <div className="w-full bg-black cursor-pointer">
-          <img
-            src={post.image_url}
-            alt="Príspevok"
-            loading="lazy"
-            onError={() => setMediaError(true)}
-            className="w-full max-h-[600px] object-contain"
-          />
+          {resolvedMediaUrl ? (
+            <img
+              src={resolvedMediaUrl}
+              alt="Príspevok"
+              loading="lazy"
+              onError={() => setMediaError(true)}
+              className="w-full max-h-[600px] object-contain"
+            />
+          ) : (
+            <div className="w-full h-40 flex items-center justify-center text-xs text-slate-400">
+              Načítavam obrázok...
+            </div>
+          )}
         </div>
+      )}
+
+      {shareFeedback && (
+        <div className="px-4 pt-1 text-xs text-emerald-400">{shareFeedback}</div>
       )}
 
       {/* Reactions and stats count */}

@@ -11,6 +11,7 @@ import { base44 } from '@/api/base44Client';
 import { useAuth } from '@/lib/AuthContext';
 import { sanitizeUserInput } from '@/utils/security';
 import { extractFirstUrl, parseExternalMediaUrl } from '@/utils/mediaUrl';
+import { useResolvedMediaUrl } from '@/utils/mediaStore';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
 const SOCIAL_URL = 'https://up-roma-connect.base44.app';
@@ -20,7 +21,6 @@ export default function SocialnasSiet() {
   const location = useLocation();
   const { user } = useAuth();
   const queryClient = useQueryClient();
-  const [key, setKey] = useState(0);
   const [loading, setLoading] = useState(true);
   const [composerOpen, setComposerOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
@@ -33,13 +33,14 @@ export default function SocialnasSiet() {
   const [isPosting, setIsPosting] = useState(false);
   const [postNotice, setPostNotice] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const resolvedPostImage = useResolvedMediaUrl(postImage);
 
   useEffect(() => {
     if (location.state?.prefillPost || location.state?.prefillImage) {
       if (location.state?.prefillPost) setPostContent(location.state.prefillPost);
       if (location.state?.prefillImage) {
         setPostImage(location.state.prefillImage);
-        setPostMediaType('image');
+        setPostMediaType(location.state?.prefillMediaType || 'image');
       }
       setView('feed');
       // Clear the state so it doesn't prefill again on refresh
@@ -48,6 +49,7 @@ export default function SocialnasSiet() {
   }, [location.state, navigate]);
 
   const createPostMutation = useMutation({
+    /** @param {Record<string, any>} data */
     mutationFn: (data) => base44.entities.Post.create(data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['social-feed'] });
@@ -66,30 +68,17 @@ export default function SocialnasSiet() {
     },
   });
 
-  const handleShare = async () => {
-    const shareData = {
-      title: 'UP Roma Connect',
-      text: 'Pripoj sa k našej sociálnej sieti UP Roma Connect!',
-      url: SOCIAL_URL,
-    };
-    if (navigator.share) {
-      try { await navigator.share(shareData); } catch (e) {}
-    } else {
-      navigator.clipboard?.writeText(SOCIAL_URL);
-    }
-  };
+  const publishPostPayload = async (overrideUrl, overrideMediaType) => {
+    const rawContent = postContent;
+    const content = sanitizeUserInput(rawContent);
 
-  const handleCreatePost = async () => {
-    if (!postContent.trim() && !postImage) return;
-    setIsPosting(true);
-    setPostNotice(null);
-    const content = sanitizeUserInput(postContent);
-
-    let resolvedMediaUrl = postImage;
-    let resolvedMediaType = postImage ? postMediaType : 'text';
+    let resolvedMediaUrl = overrideUrl !== undefined ? overrideUrl : postImage;
+    let resolvedMediaType = resolvedMediaUrl
+      ? (overrideMediaType || postMediaType)
+      : 'text';
 
     if (!resolvedMediaUrl) {
-      const detectedUrl = extractFirstUrl(postContent);
+      const detectedUrl = extractFirstUrl(rawContent);
       if (detectedUrl) {
         const parsed = parseExternalMediaUrl(detectedUrl, window.location.origin);
         if (parsed.embedUrl) {
@@ -100,13 +89,15 @@ export default function SocialnasSiet() {
     }
 
     let mood = 'neutral';
-    const lower = postContent.toLowerCase();
+    const lower = rawContent.toLowerCase();
     if (/šťast|happy|rados|super|skvel| výborn/.test(lower)) mood = 'happy';
     else if (/smut|sad|plač|boles| ľúto/.test(lower)) mood = 'sad';
     else if (/wow|úžasn|nadšen|super|fantast/.test(lower)) mood = 'excited';
     else if (/ hnev|angry|nahnevan| neschvaľ/.test(lower)) mood = 'angry';
     else if (/pokoj|calm| relax| tich/.test(lower)) mood = 'calm';
 
+    setIsPosting(true);
+    setPostNotice(null);
     try {
       await createPostMutation.mutateAsync({
         content: content || (resolvedMediaType === 'video' ? '📺 Zdieľal video' : resolvedMediaType === 'link' ? '🔗 Zdieľal odkaz' : '📷 Zdieľal obrázok'),
@@ -122,6 +113,11 @@ export default function SocialnasSiet() {
       console.error('Post creation failed:', err);
     }
     setIsPosting(false);
+  };
+
+  const handleCreatePost = async () => {
+    if (!postContent.trim() && !postImage) return;
+    await publishPostPayload();
   };
 
   const LeftSidebarItem = ({ icon: Icon, text, onClick, active }) => (
@@ -224,7 +220,7 @@ export default function SocialnasSiet() {
               <motion.div animate={{ rotate: 360 }} transition={{ duration: 1, repeat: Infinity, ease: 'linear' }} className="w-8 h-8 border-2 border-cyan-500 border-t-transparent rounded-full" />
             </div>
           )}
-          <iframe key={key} src={SOCIAL_URL} title="UP Roma Connect" className="w-full h-full border-0" style={{ minHeight: 'calc(100vh - 56px)' }} onLoad={() => setLoading(false)} allow="camera; microphone; fullscreen" />
+          <iframe src={SOCIAL_URL} title="UP Roma Connect" className="w-full h-full border-0" style={{ minHeight: 'calc(100vh - 56px)' }} onLoad={() => setLoading(false)} allow="camera; microphone; fullscreen" />
         </div>
       ) : (
         <div className="flex-1 max-w-[1600px] mx-auto w-full grid grid-cols-1 lg:grid-cols-4 gap-6 px-4 py-4" style={{ height: 'calc(100vh - 56px)' }}>
@@ -286,13 +282,17 @@ export default function SocialnasSiet() {
                           allowFullScreen 
                           allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                         />
+                      ) : resolvedPostImage ? (
+                        <video src={resolvedPostImage} controls preload="metadata" playsInline className="w-full aspect-video object-contain" />
                       ) : (
-                        <video src={postImage} controls className="w-full aspect-video object-contain" />
+                        <div className="w-full aspect-video flex items-center justify-center text-xs text-slate-400">Načítavam video...</div>
                       )
                     ) : postMediaType === 'link' ? (
                       <a href={postImage} target="_blank" rel="noopener noreferrer" className="text-cyan-400 p-4 block break-all">{postImage}</a>
+                    ) : resolvedPostImage ? (
+                      <img src={resolvedPostImage} alt="Preview" className="w-full max-h-60 object-contain" />
                     ) : (
-                      <img src={postImage} alt="Preview" className="w-full max-h-60 object-contain" />
+                      <div className="w-full h-32 flex items-center justify-center text-xs text-slate-400">Načítavam médium...</div>
                     )}
                     <button onClick={() => { setPostImage(''); setPostMediaType('image'); }} className="absolute top-2 right-2 w-8 h-8 bg-black/80 rounded-full flex items-center justify-center text-white hover:bg-black">✕</button>
                   </div>
@@ -410,6 +410,11 @@ export default function SocialnasSiet() {
           const nextType = file.mediaType || ((file.embed || file.type?.startsWith('video')) ? 'video' : (file.type === 'link' ? 'link' : 'image'));
           setPostMediaType(nextType);
           setUploadOpen(false);
+        }}
+        onPublishNow={async (file) => {
+          const nextType = file.mediaType || ((file.embed || file.type?.startsWith('video')) ? 'video' : (file.type === 'link' ? 'link' : 'image'));
+          setUploadOpen(false);
+          await publishPostPayload(file.url, nextType);
         }}
       />
       <ProfileSettings isOpen={profileOpen} onClose={() => setProfileOpen(false)} />

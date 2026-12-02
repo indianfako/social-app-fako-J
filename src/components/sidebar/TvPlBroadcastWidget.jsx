@@ -72,6 +72,9 @@ export default function TvPlBroadcastWidget({ onSendOutput }) {
   const [cameraError, setCameraError] = useState(null);
   const [diskVideoUrl, setDiskVideoUrl] = useState(null);
   const [diskVideoName, setDiskVideoName] = useState('');
+  const [diskVideoPlaying, setDiskVideoPlaying] = useState(true);
+  const [diskVideoMuted, setDiskVideoMuted] = useState(true);
+  const [diskVideoReady, setDiskVideoReady] = useState(false);
 
   const [isRecording, setIsRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
@@ -148,21 +151,26 @@ export default function TvPlBroadcastWidget({ onSendOutput }) {
     return () => cancelAnimationFrame(animId);
   }, []);
 
-  // Cleanup camera stream on unmount
+  const diskVideoUrlRef = useRef(null);
+  diskVideoUrlRef.current = diskVideoUrl;
+  const latestRecordingRef = useRef(null);
+  latestRecordingRef.current = latestRecording;
+
+  // Cleanup only on component unmount
   useEffect(() => {
     return () => {
       if (cameraStreamRef.current) {
         cameraStreamRef.current.getTracks().forEach((t) => t.stop());
       }
-      if (diskVideoUrl) {
-        URL.revokeObjectURL(diskVideoUrl);
+      if (diskVideoUrlRef.current) {
+        URL.revokeObjectURL(diskVideoUrlRef.current);
       }
-      if (latestRecording?.url) {
-        URL.revokeObjectURL(latestRecording.url);
+      if (latestRecordingRef.current?.url) {
+        URL.revokeObjectURL(latestRecordingRef.current.url);
       }
       stopCensorshipBeep();
     };
-  }, [diskVideoUrl, latestRecording]);
+  }, []);
 
   // Recording timer
   useEffect(() => {
@@ -226,12 +234,26 @@ export default function TvPlBroadcastWidget({ onSendOutput }) {
   const handleVideoFileChange = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    setCameraError(null);
     if (diskVideoUrl) URL.revokeObjectURL(diskVideoUrl);
     const url = URL.createObjectURL(file);
+    setDiskVideoReady(false);
+    setDiskVideoPlaying(true);
     setDiskVideoUrl(url);
     setDiskVideoName(file.name);
     setSource('disk_video');
     e.target.value = '';
+  };
+
+  const toggleDiskVideoPlay = () => {
+    const vid = diskVideoRef.current;
+    if (!vid) return;
+    if (vid.paused) {
+      vid.play().then(() => setDiskVideoPlaying(true)).catch(() => {});
+    } else {
+      vid.pause();
+      setDiskVideoPlaying(false);
+    }
   };
 
   const handleStartRecording = () => {
@@ -401,21 +423,26 @@ export default function TvPlBroadcastWidget({ onSendOutput }) {
     );
   };
 
-  const handleDownloadFfmpegBat = () => {
-    const bat = `@echo off\nchcp 65001 >nul\ntitle TV PL PLEŠIVEC SK - LIVE VYSIELANIE\nffmpeg -f dshow -rtbufsize 512M -i video="Integrated Camera":audio="Microphone Array" ^\n  -i "C:/assets/tv_pl_logo.png" -i "C:/assets/erb_plesivec.png" ^\n  -filter_complex "[0:v][1:v]overlay=20:20[tmp];[tmp][2:v]overlay=main_w-overlay_w-20:20" ^\n  -c:v h264_nvenc -preset p4 -b:v 6000k -maxrate 6500k -bufsize 12000k -g 60 ^\n  -c:a aac -b:a 192k -ar 48000 -f flv "rtmp://localhost:1935/live/master_stream"\npause`;
-    downloadTextFile('start_tvpl_nvenc.bat', bat);
-  };
-
-  const handleDownloadNginxConf = () => {
-    const conf = `# TV PL PLEŠIVEC SK - NGINX RTMP DISTRIBUTOR\nworker_processes auto;\nevents { worker_connections 1024; }\nrtmp {\n  server {\n    listen 1935;\n    chunk_size 4096;\n    application live {\n      live on;\n      record all;\n      record_path /var/recordings;\n      push rtmps://live-api-s.facebook.com:443/rtmp/VAS_FB_KEY;\n      push rtmp://push.tiktok.com/live/VAS_TIKTOK_KEY;\n      push rtmp://a.rtmp.youtube.com/live2/VAS_YT_KEY;\n    }\n  }\n}`;
-    downloadTextFile('nginx.conf', conf);
-  };
-
   return (
     <section className="bg-slate-900/50 backdrop-blur-sm border border-rose-900/50 rounded-xl p-3.5 space-y-3">
-      {/* Hidden source elements */}
-      <video ref={cameraVideoRef} muted playsInline className="hidden" />
-      <video ref={diskVideoRef} src={diskVideoUrl || undefined} loop controls={false} playsInline autoPlay className="hidden" />
+      {/* Hidden active source elements (not display:none so frames continue decoding) */}
+      <video ref={cameraVideoRef} muted playsInline className="w-px h-px opacity-0 pointer-events-none absolute -z-10" />
+      <video
+        ref={diskVideoRef}
+        src={diskVideoUrl || undefined}
+        loop
+        muted={diskVideoMuted}
+        preload="auto"
+        controls={false}
+        playsInline
+        autoPlay
+        onCanPlay={() => {
+          setDiskVideoReady(true);
+          diskVideoRef.current?.play().then(() => setDiskVideoPlaying(true)).catch(() => {});
+        }}
+        onError={() => setCameraError('Video súbor má nepodporovaný kodek alebo sa nepodarilo načítať.')}
+        className="w-px h-px opacity-0 pointer-events-none absolute -z-10"
+      />
       <input
         ref={fileInputRef}
         type="file"
@@ -1072,34 +1099,33 @@ export default function TvPlBroadcastWidget({ onSendOutput }) {
           )}
 
           {diskVideoName && (
-            <p className="text-[10px] text-slate-400 truncate">Súbor: {diskVideoName}</p>
+            <div className="bg-slate-950 border border-slate-800 rounded-lg p-2 space-y-1.5">
+              <p className="text-[10px] text-slate-300 truncate">
+                Súbor: {diskVideoName} {!diskVideoReady && source === 'disk_video' ? '· Načítavam...' : ''}
+              </p>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={toggleDiskVideoPlay}
+                  className="flex-1 py-1 px-2 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-[10px] flex items-center justify-center gap-1"
+                >
+                  {diskVideoPlaying ? <Pause size={10} /> : <Play size={10} />}
+                  {diskVideoPlaying ? 'Pozastaviť' : 'Prehrať'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDiskVideoMuted((m) => !m)}
+                  className="flex-1 py-1 px-2 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-[10px]"
+                >
+                  Zvuk: {diskVideoMuted ? 'STLMENÝ' : 'ZAPNUTÝ'}
+                </button>
+              </div>
+            </div>
           )}
 
           {cameraError && (
             <p className="text-[10px] text-rose-400 leading-snug">{cameraError}</p>
           )}
-
-          <div className="border-t border-slate-800 pt-2 space-y-1.5">
-            <span className="text-slate-300 font-semibold block">RTMP & FFmpeg export</span>
-            <div className="grid grid-cols-2 gap-1.5">
-              <button
-                type="button"
-                onClick={handleDownloadFfmpegBat}
-                className="py-1.5 px-2 rounded bg-slate-950 border border-slate-800 hover:border-rose-500 text-slate-200 text-[10px] font-medium flex items-center justify-center gap-1 whitespace-nowrap"
-              >
-                <Download size={11} />
-                FFmpeg .BAT
-              </button>
-              <button
-                type="button"
-                onClick={handleDownloadNginxConf}
-                className="py-1.5 px-2 rounded bg-slate-950 border border-slate-800 hover:border-emerald-500 text-emerald-300 text-[10px] font-medium flex items-center justify-center gap-1 whitespace-nowrap"
-              >
-                <Download size={11} />
-                nginx.conf
-              </button>
-            </div>
-          </div>
         </div>
       )}
     </section>

@@ -4,9 +4,14 @@
 export const CHUNK_SECONDS = 25;
 export const TARGET_SAMPLE_RATE = 16000;
 
+const MAX_DECODE_BYTES = 150 * 1024 * 1024;
+
 // Dekóduje zvukovú stopu súboru (video aj audio) priamo do 16 kHz.
 export async function decodeAudio(file) {
-  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (file?.size > MAX_DECODE_BYTES) {
+    throw new Error('Súbor je príliš veľký pre priame prehliadačové dekódovanie zvuku (max. 150 MB). Odporúčame kratší úsek alebo zvukovú stopu MP3/WAV.');
+  }
+  const Ctx = window.AudioContext || window['webkitAudioContext'];
   const ctx = new Ctx({ sampleRate: TARGET_SAMPLE_RATE });
   try {
     const arrayBuffer = await file.arrayBuffer();

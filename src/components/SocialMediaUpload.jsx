@@ -1,15 +1,59 @@
 import { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Upload, Youtube, Link2, X, Share2, Image as ImageIcon, Video as VideoIcon, CheckCircle2 } from 'lucide-react';
+import { Upload, Youtube, Link2, X, Share2, Image as ImageIcon, Video as VideoIcon, CheckCircle2, Send } from 'lucide-react';
 import { base44 } from '@/api/base44Client';
 import { parseExternalMediaUrl } from '@/utils/mediaUrl';
+import { useResolvedMediaUrl } from '@/utils/mediaStore';
 
-export default function SocialMediaUpload({ isOpen, onClose, onImageUploaded, initialTab = 'disk' }) {
+function formatFileSize(bytes) {
+  if (!bytes || bytes <= 0) return '';
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+function UploadedPreviewItem({ file, onRemove }) {
+  const resolvedUrl = useResolvedMediaUrl(file.url);
+  return (
+    <motion.div
+      initial={{ opacity: 0, x: -10 }}
+      animate={{ opacity: 1, x: 0 }}
+      className="flex items-center gap-2 bg-cyan-900/20 border border-cyan-800/50 rounded-lg px-3 py-2"
+    >
+      {file.mediaType === 'image' && resolvedUrl ? (
+        <img src={resolvedUrl} alt="" className="w-9 h-9 rounded object-cover flex-shrink-0 bg-black" />
+      ) : file.embed ? (
+        <Youtube size={16} className="text-red-400 flex-shrink-0" />
+      ) : file.mediaType === 'video' ? (
+        <VideoIcon size={16} className="text-cyan-400 flex-shrink-0" />
+      ) : (
+        <Link2 size={16} className="text-cyan-400 flex-shrink-0" />
+      )}
+      <div className="min-w-0 flex-1">
+        <span className="text-xs text-slate-200 block truncate">{file.name}</span>
+        {file.sizeLabel && <span className="text-[10px] text-slate-400">{file.sizeLabel}</span>}
+      </div>
+      <button type="button" onClick={onRemove} className="text-red-400 hover:text-red-300">
+        <X size={14} />
+      </button>
+    </motion.div>
+  );
+}
+
+export default function SocialMediaUpload({
+  isOpen,
+  onClose,
+  onImageUploaded,
+  onPublishNow,
+  initialTab = 'disk',
+}) {
   const [activeTab, setActiveTab] = useState(initialTab);
   const [uploadedFiles, setUploadedFiles] = useState([]);
   const [youtubeUrl, setYoutubeUrl] = useState('');
   const [platformUrl, setPlatformUrl] = useState('');
   const [isUploading, setIsUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [uploadingFileName, setUploadingFileName] = useState('');
   const [uploadError, setUploadError] = useState('');
   const fileInputRef = useRef(null);
 
@@ -17,6 +61,8 @@ export default function SocialMediaUpload({ isOpen, onClose, onImageUploaded, in
     if (isOpen) {
       setActiveTab(initialTab || 'disk');
       setUploadError('');
+      setUploadProgress(0);
+      setUploadingFileName('');
     }
   }, [isOpen, initialTab]);
 
@@ -25,6 +71,8 @@ export default function SocialMediaUpload({ isOpen, onClose, onImageUploaded, in
     setYoutubeUrl('');
     setPlatformUrl('');
     setUploadError('');
+    setUploadProgress(0);
+    setUploadingFileName('');
     onClose?.();
   };
 
@@ -34,13 +82,29 @@ export default function SocialMediaUpload({ isOpen, onClose, onImageUploaded, in
     if (!files.length) return;
     setIsUploading(true);
     setUploadError('');
+    setUploadProgress(5);
     const uploaded = [];
     for (const file of files) {
+      setUploadingFileName(`${file.name} (${formatFileSize(file.size)})`);
       try {
-        const { file_url } = await base44.integrations.Core.UploadFile({ file });
+        await new Promise((r) => setTimeout(r, 0));
+        const { file_url } = await base44.integrations.Core.UploadFile({
+          file,
+          onProgress: (pct) => setUploadProgress(pct),
+        });
         if (file_url) {
-          const mediaType = file.type?.startsWith('video') ? 'video' : 'image';
-          uploaded.push({ name: file.name, url: file_url, type: file.type, mediaType, embed: false });
+          const isVideo =
+            file.type?.startsWith('video') ||
+            /\.(mp4|webm|mov|m4v|mkv|avi|ogv)$/i.test(file.name || '');
+          const mediaType = isVideo ? 'video' : 'image';
+          uploaded.push({
+            name: file.name,
+            sizeLabel: formatFileSize(file.size),
+            url: file_url,
+            type: file.type || (isVideo ? 'video/mp4' : 'image/jpeg'),
+            mediaType,
+            embed: false,
+          });
         }
       } catch (err) {
         console.error('Upload failed:', err);
@@ -51,6 +115,8 @@ export default function SocialMediaUpload({ isOpen, onClose, onImageUploaded, in
       setUploadedFiles((prev) => [...prev, ...uploaded]);
     }
     setIsUploading(false);
+    setUploadProgress(0);
+    setUploadingFileName('');
   };
 
   const addMediaUrlItem = (rawInput) => {
@@ -105,7 +171,7 @@ export default function SocialMediaUpload({ isOpen, onClose, onImageUploaded, in
     setUploadedFiles((prev) => prev.filter((_, i) => i !== idx));
   };
 
-  const handleShare = () => {
+  const resolveSelected = () => {
     let selected = uploadedFiles[uploadedFiles.length - 1];
     if (!selected && activeTab === 'youtube' && youtubeUrl.trim()) {
       const parsed = parseExternalMediaUrl(youtubeUrl, window.location.origin);
@@ -130,16 +196,36 @@ export default function SocialMediaUpload({ isOpen, onClose, onImageUploaded, in
         embed: parsed.isEmbed,
       };
     }
+    return selected;
+  };
 
-    if (!selected) return;
-    if (onImageUploaded) {
-      onImageUploaded(selected);
-    }
+  const resetInputs = () => {
     setUploadedFiles([]);
     setYoutubeUrl('');
     setPlatformUrl('');
     setUploadError('');
   };
+
+  const handleShare = () => {
+    const selected = resolveSelected();
+    if (!selected) return;
+    if (onImageUploaded) {
+      onImageUploaded(selected);
+    }
+    resetInputs();
+  };
+
+  const handleImmediatePublish = async () => {
+    const selected = resolveSelected();
+    if (!selected || !onPublishNow) return;
+    await onPublishNow(selected);
+    resetInputs();
+  };
+
+  const hasSelection =
+    uploadedFiles.length > 0 ||
+    (activeTab === 'youtube' && youtubeUrl.trim().length > 0) ||
+    (activeTab === 'link' && platformUrl.trim().length > 0);
 
   return (
     <AnimatePresence>
@@ -196,7 +282,7 @@ export default function SocialMediaUpload({ isOpen, onClose, onImageUploaded, in
             {/* Disk upload */}
             {activeTab === 'disk' && (
               <div
-                onClick={() => fileInputRef.current?.click()}
+                onClick={() => !isUploading && fileInputRef.current?.click()}
                 className="border-2 border-dashed border-cyan-900/50 rounded-xl p-6 flex flex-col items-center gap-2 cursor-pointer hover:border-cyan-700 transition-colors"
               >
                 <input
@@ -209,9 +295,22 @@ export default function SocialMediaUpload({ isOpen, onClose, onImageUploaded, in
                 />
                 <Upload size={28} className="text-cyan-600" />
                 <p className="text-xs text-slate-300 text-center">
-                  {isUploading ? 'Nahrávam médium...' : 'Klikni pre výber fotky alebo videa'}
+                  {isUploading ? 'Spracovávam médium...' : 'Klikni pre výber fotky alebo dlhého videa'}
                 </p>
-                <p className="text-[10px] text-slate-500">JPG, PNG, WEBP, GIF, MP4, WebM</p>
+                <p className="text-[10px] text-slate-500">JPG, PNG, WEBP, GIF, MP4, MOV, WebM (aj veľké súbory)</p>
+                {isUploading && (
+                  <div className="w-full space-y-1 mt-2">
+                    <div className="h-1.5 w-full bg-slate-800 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-cyan-500 transition-all duration-150"
+                        style={{ width: `${Math.max(12, uploadProgress)}%` }}
+                      />
+                    </div>
+                    {uploadingFileName && (
+                      <p className="text-[10px] text-cyan-400 text-center truncate">{uploadingFileName}</p>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 
@@ -275,38 +374,34 @@ export default function SocialMediaUpload({ isOpen, onClose, onImageUploaded, in
                   <CheckCircle2 size={12} className="text-emerald-400" /> Pripravené ({uploadedFiles.length})
                 </p>
                 {uploadedFiles.map((file, idx) => (
-                  <motion.div
+                  <UploadedPreviewItem
                     key={`${file.url}-${idx}`}
-                    initial={{ opacity: 0, x: -10 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    className="flex items-center gap-2 bg-cyan-900/20 border border-cyan-800/50 rounded-lg px-3 py-2"
-                  >
-                    {file.mediaType === 'image' ? (
-                      <img src={file.url} alt="" className="w-9 h-9 rounded object-cover flex-shrink-0 bg-black" />
-                    ) : file.embed ? (
-                      <Youtube size={16} className="text-red-400 flex-shrink-0" />
-                    ) : file.mediaType === 'video' ? (
-                      <VideoIcon size={16} className="text-cyan-400 flex-shrink-0" />
-                    ) : (
-                      <Link2 size={16} className="text-cyan-400 flex-shrink-0" />
-                    )}
-                    <span className="text-xs text-slate-200 flex-1 truncate">{file.name}</span>
-                    <button type="button" onClick={() => removeItem(idx)} className="text-red-400 hover:text-red-300">
-                      <X size={14} />
-                    </button>
-                  </motion.div>
+                    file={file}
+                    onRemove={() => removeItem(idx)}
+                  />
                 ))}
               </div>
             )}
 
-            {(uploadedFiles.length > 0 || (activeTab === 'youtube' && youtubeUrl.trim()) || (activeTab === 'link' && platformUrl.trim())) && (
-              <button
-                type="button"
-                onClick={handleShare}
-                className="w-full flex items-center justify-center gap-2 mt-4 py-2.5 bg-cyan-600 text-white rounded-lg text-xs font-bold hover:bg-cyan-500 transition-colors"
-              >
-                <Share2 size={14} /> Pridať do príspevku
-              </button>
+            {hasSelection && !isUploading && (
+              <div className="flex flex-col sm:flex-row gap-2 mt-4">
+                <button
+                  type="button"
+                  onClick={handleShare}
+                  className="flex-1 flex items-center justify-center gap-2 py-2.5 bg-slate-800 hover:bg-slate-700 text-white rounded-lg text-xs font-bold transition-colors"
+                >
+                  <Share2 size={14} /> Pridať do príspevku
+                </button>
+                {onPublishNow && (
+                  <button
+                    type="button"
+                    onClick={handleImmediatePublish}
+                    className="flex-1 flex items-center justify-center gap-2 py-2.5 bg-cyan-600 hover:bg-cyan-500 text-white rounded-lg text-xs font-bold transition-colors"
+                  >
+                    <Send size={14} /> Zverejniť hneď
+                  </button>
+                )}
+              </div>
             )}
           </motion.div>
         </motion.div>

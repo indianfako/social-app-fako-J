@@ -1,7 +1,21 @@
+import { isLocalMediaRef, inferMediaKindFromRef } from '@/utils/mediaStore';
+
 export function parseExternalMediaUrl(rawUrl, origin) {
   const url = String(rawUrl || '').trim();
   if (!url) {
     return { mediaType: 'text', embedUrl: '', isEmbed: false, provider: '' };
+  }
+
+  // Local IndexedDB media references
+  if (isLocalMediaRef(url)) {
+    const kind = inferMediaKindFromRef(url);
+    if (kind === 'image') {
+      return { mediaType: 'image', embedUrl: url, isEmbed: false, provider: 'Obrázok' };
+    }
+    if (kind === 'audio') {
+      return { mediaType: 'audio', embedUrl: url, isEmbed: false, provider: 'Audio' };
+    }
+    return { mediaType: 'video', embedUrl: url, isEmbed: false, provider: 'Video' };
   }
 
   // YouTube (watch, youtu.be, shorts, live, embed)

@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { base44 } from '@/api/base44Client';
 import { decodeAudio, buildChunks, sliceToWav, splitLines } from '@/lib/videoTranslation';
 import { sanitizeInput } from '@/utils/security';
@@ -64,6 +64,15 @@ export default function useVideoTranslation() {
   const [error, setError] = useState('');
   const [direction, setDirection] = useState(DIRECTIONS[0].id);
 
+  const videoUrlRef = useRef('');
+  videoUrlRef.current = videoUrl;
+
+  useEffect(() => {
+    return () => {
+      if (videoUrlRef.current) URL.revokeObjectURL(videoUrlRef.current);
+    };
+  }, []);
+
   const activeDirection = DIRECTIONS.find((d) => d.id === direction) || DIRECTIONS[0];
 
   const selectFile = useCallback((selected) => {
@@ -88,8 +97,13 @@ export default function useVideoTranslation() {
       let buffer;
       try {
         buffer = await decodeAudio(file);
-      } catch {
-        throw new Error('Zvuk z tohto videa sa nepodarilo načítať. Skúste iný formát (MP4, MOV, WebM).');
+      } catch (decodeErr) {
+        const msg = decodeErr?.message;
+        throw new Error(
+          msg && msg.includes('150 MB')
+            ? msg
+            : 'Zvuk z tohto videa sa nepodarilo načítať. Skúste iný formát (MP4, MOV, WebM).'
+        );
       }
       setDuration(buffer.duration);
 
@@ -99,6 +113,7 @@ export default function useVideoTranslation() {
         const { start, end } = chunks[i];
         setProgress({ current: i + 1, total: chunks.length });
         setPhase(`Prepisujem reč — segment ${i + 1} z ${chunks.length}…`);
+        await new Promise((r) => setTimeout(r, 0));
 
         const wav = sliceToWav(buffer, start, end);
         const chunkFile = new File([wav], `segment-${i + 1}.wav`, { type: 'audio/wav' });

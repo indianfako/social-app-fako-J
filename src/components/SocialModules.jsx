@@ -2,11 +2,12 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Users, Bookmark, Video, Store, Calendar, Flag, MapPin, Search,
-  Send, Radio, Plus, Check, X, Trash2, UserPlus, LogOut, Upload
+  Send, Radio, Plus, Check, X, Trash2, UserPlus, LogOut, Upload, Share2
 } from 'lucide-react';
 import { base44 } from '@/api/base44Client';
 import { useAuth } from '@/lib/AuthContext';
 import { parseExternalMediaUrl } from '@/utils/mediaUrl';
+import { useResolvedMediaUrl } from '@/utils/mediaStore';
 import { format } from 'date-fns';
 import { sk } from 'date-fns/locale';
 
@@ -397,6 +398,66 @@ export const GroupsModule = () => {
   );
 };
 
+function VideoFeedCard({ vid, onShareToFeed, isSharing }) {
+  const resolvedUrl = useResolvedMediaUrl(vid.video_url);
+  const parsedVid = parseExternalMediaUrl(
+    vid.video_url,
+    typeof window !== 'undefined' ? window.location.origin : ''
+  );
+  const isEmbed =
+    parsedVid.isEmbed ||
+    vid.video_url?.includes('youtube.com/embed') ||
+    vid.video_url?.includes('youtube-nocookie.com/embed') ||
+    vid.video_url?.includes('player.vimeo.com') ||
+    vid.video_url?.includes('tiktok.com/embed');
+  const playbackUrl = parsedVid.isEmbed ? parsedVid.embedUrl : resolvedUrl;
+
+  return (
+    <div className="bg-[#242526] rounded-xl overflow-hidden shadow-sm">
+      <div className="aspect-video bg-black relative">
+        {isEmbed ? (
+          <iframe
+            src={playbackUrl}
+            title={vid.title}
+            className="w-full h-full border-0"
+            allowFullScreen
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+          />
+        ) : playbackUrl ? (
+          <video src={playbackUrl} controls preload="metadata" playsInline className="w-full h-full object-contain" />
+        ) : (
+          <div className="w-full h-full flex items-center justify-center text-xs text-slate-400">Načítavam video...</div>
+        )}
+      </div>
+      <div className="p-3 flex gap-3 items-center justify-between">
+        <div className="flex gap-3 items-center min-w-0">
+          <div className="w-9 h-9 rounded-full bg-cyan-700 flex items-center justify-center font-bold text-white flex-shrink-0">
+            {vid.author_name?.charAt(0)?.toUpperCase() || 'V'}
+          </div>
+          <div className="min-w-0">
+            <h3 className="text-[#E4E6EB] font-medium leading-tight line-clamp-2">{vid.title}</h3>
+            <p className="text-[#B0B3B8] text-xs mt-1">
+              {vid.author_name} • {vid.views_count || 0} zhliadnutí
+            </p>
+          </div>
+        </div>
+        {onShareToFeed && (
+          <button
+            type="button"
+            disabled={isSharing}
+            onClick={() => onShareToFeed(vid)}
+            title="Zdieľať na hlavnú nástenku"
+            className="px-2.5 py-1.5 rounded-lg bg-[#3A3B3C] hover:bg-cyan-700 text-xs text-[#E4E6EB] flex items-center gap-1 shrink-0 transition-colors disabled:opacity-50"
+          >
+            <Share2 size={13} />
+            <span className="hidden sm:inline">Zdieľať</span>
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export const VideoModule = () => {
   const { user } = useAuth();
   const queryClient = useQueryClient();
@@ -406,7 +467,9 @@ export const VideoModule = () => {
   const [videoUrl, setVideoUrl] = useState('');
   const [videoCat, setVideoCat] = useState('music');
   const [isUploadingFile, setIsUploadingFile] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
   const [uploadError, setUploadError] = useState('');
+  const [shareNotice, setShareNotice] = useState('');
   const videoFileRef = useRef(null);
 
   const { data: videos = [], isLoading } = useQuery({
@@ -419,9 +482,14 @@ export const VideoModule = () => {
     e.target.value = '';
     if (!file) return;
     setIsUploadingFile(true);
+    setUploadProgress(10);
     setUploadError('');
     try {
-      const { file_url } = await base44.integrations.Core.UploadFile({ file });
+      await new Promise((r) => setTimeout(r, 0));
+      const { file_url } = await base44.integrations.Core.UploadFile({
+        file,
+        onProgress: (pct) => setUploadProgress(pct),
+      });
       if (file_url) {
         setVideoUrl(file_url);
         if (!title.trim()) {
@@ -433,6 +501,7 @@ export const VideoModule = () => {
       setUploadError('Nepodarilo sa nahrať video zo zariadenia.');
     }
     setIsUploadingFile(false);
+    setUploadProgress(0);
   };
 
   const createVideoMutation = useMutation({
@@ -456,6 +525,26 @@ export const VideoModule = () => {
     },
   });
 
+  const shareToWallMutation = useMutation({
+    mutationFn: (vid) =>
+      base44.entities.Post.create({
+        content: `📺 ${vid.title}`,
+        image_url: vid.video_url,
+        author_name: user?.full_name || user?.email || 'Používateľ',
+        author_avatar: user?.avatar_url || '',
+        likes_count: 0,
+        liked_by: [],
+        mood: 'excited',
+        media_type: 'video',
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['social-feed'] });
+      queryClient.invalidateQueries({ queryKey: ['social-widget-posts'] });
+      setShareNotice('Video bolo zverejnené na hlavnej nástenke.');
+      setTimeout(() => setShareNotice(''), 3000);
+    },
+  });
+
   const filtered = videos.filter((v) => category === 'all' || v.category === category);
 
   return (
@@ -471,6 +560,12 @@ export const VideoModule = () => {
           <Plus size={16} /> Odovzdať video
         </button>
       </div>
+
+      {shareNotice && (
+        <div className="bg-emerald-950/50 border border-emerald-900/60 text-emerald-300 text-xs px-3 py-2 rounded-xl">
+          {shareNotice}
+        </div>
+      )}
 
       {showUpload && (
         <form
@@ -511,9 +606,14 @@ export const VideoModule = () => {
               className="bg-[#3A3B3C] hover:bg-[#4E4F50] text-cyan-400 text-xs font-medium px-3 py-2 rounded-lg flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50"
             >
               <Upload size={14} />
-              {isUploadingFile ? 'Nahrávam...' : 'Vybrať zo zariadenia'}
+              {isUploadingFile ? `Spracovávam (${uploadProgress}%)...` : 'Vybrať zo zariadenia'}
             </button>
           </div>
+          {isUploadingFile && (
+            <div className="h-1.5 w-full bg-[#3A3B3C] rounded-full overflow-hidden">
+              <div className="h-full bg-cyan-500 transition-all duration-150" style={{ width: `${Math.max(15, uploadProgress)}%` }} />
+            </div>
+          )}
           {uploadError && (
             <p className="text-xs text-red-400">{uploadError}</p>
           )}
@@ -573,47 +673,14 @@ export const VideoModule = () => {
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          {filtered.map((vid) => {
-            const parsedVid = parseExternalMediaUrl(
-              vid.video_url,
-              typeof window !== 'undefined' ? window.location.origin : ''
-            );
-            const isEmbed =
-              parsedVid.isEmbed ||
-              vid.video_url?.includes('youtube.com/embed') ||
-              vid.video_url?.includes('youtube-nocookie.com/embed') ||
-              vid.video_url?.includes('player.vimeo.com') ||
-              vid.video_url?.includes('tiktok.com/embed');
-            const playbackUrl = parsedVid.isEmbed ? parsedVid.embedUrl : vid.video_url;
-            return (
-              <div key={vid.id} className="bg-[#242526] rounded-xl overflow-hidden shadow-sm">
-                <div className="aspect-video bg-black relative">
-                  {isEmbed ? (
-                    <iframe
-                      src={playbackUrl}
-                      title={vid.title}
-                      className="w-full h-full border-0"
-                      allowFullScreen
-                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                    />
-                  ) : (
-                    <video src={playbackUrl} controls playsInline className="w-full h-full object-contain" />
-                  )}
-                </div>
-                <div className="p-3 flex gap-3 items-center">
-                  <div className="w-9 h-9 rounded-full bg-cyan-700 flex items-center justify-center font-bold text-white flex-shrink-0">
-                    {vid.author_name?.charAt(0)?.toUpperCase() || 'V'}
-                  </div>
-                  <div className="min-w-0">
-                    <h3 className="text-[#E4E6EB] font-medium leading-tight line-clamp-2">{vid.title}</h3>
-                    <p className="text-[#B0B3B8] text-xs mt-1">
-                      {vid.author_name} • {vid.views_count || 0} zhliadnutí
-                    </p>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
+          {filtered.map((vid) => (
+            <VideoFeedCard
+              key={vid.id}
+              vid={vid}
+              onShareToFeed={(item) => shareToWallMutation.mutate(item)}
+              isSharing={shareToWallMutation.isPending}
+            />
+          ))}
         </div>
       )}
     </div>

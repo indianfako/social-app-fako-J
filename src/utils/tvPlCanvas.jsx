@@ -851,14 +851,27 @@ export function renderBroadcastFrame(ctx, w, h, state, refs, tickerOffset) {
     }
     ctx.drawImage(vid, dx, dy, dw, dh);
     ctx.restore();
-  } else if (source === 'disk_video' && refs.diskVideo && refs.diskVideo.readyState >= 2) {
-    const vid = refs.diskVideo;
-    const vw = vid.videoWidth || w;
-    const vh = vid.videoHeight || h;
-    const scale = Math.min(w / vw, h / vh);
-    const dw = vw * scale;
-    const dh = vh * scale;
-    ctx.drawImage(vid, (w - dw) / 2, (h - dh) / 2, dw, dh);
+  } else if (source === 'disk_video') {
+    if (refs.diskVideo && refs.diskVideo.readyState >= 2) {
+      const vid = refs.diskVideo;
+      const vw = vid.videoWidth || w;
+      const vh = vid.videoHeight || h;
+      const scale = Math.min(w / vw, h / vh);
+      const dw = vw * scale;
+      const dh = vh * scale;
+      ctx.drawImage(vid, (w - dw) / 2, (h - dh) / 2, dw, dh);
+    } else {
+      drawVirtualStudio(ctx, w, h);
+      ctx.save();
+      ctx.fillStyle = 'rgba(2, 6, 23, 0.78)';
+      ctx.fillRect(w / 2 - 220, h / 2 - 26, 440, 52);
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = 'bold 16px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('NAČÍTAVAM VIDEO ZO SÚBORU...', w / 2, h / 2);
+      ctx.restore();
+    }
   } else {
     drawVirtualStudio(ctx, w, h);
   }

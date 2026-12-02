@@ -19,8 +19,6 @@ import {
   Pause,
   Video,
   Upload,
-  Copy,
-  Check,
   Plus,
   Minus,
 } from 'lucide-react';
@@ -67,6 +65,9 @@ export default function TvPlMatrixStudio() {
   const [mirrorSelfie, setMirrorSelfie] = useState(false);
   const [cameraError, setCameraError] = useState(null);
   const [diskVideoUrl, setDiskVideoUrl] = useState(null);
+  const [diskVideoName, setDiskVideoName] = useState('');
+  const [diskVideoPlaying, setDiskVideoPlaying] = useState(true);
+  const [diskVideoMuted, setDiskVideoMuted] = useState(true);
 
   const [isRecording, setIsRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
@@ -80,11 +81,6 @@ export default function TvPlMatrixStudio() {
     `Vážení občania a diváci, vitajte pri priamom prenose zo zasadnutia Obecného zastupiteľstva obce Plešivec na TV PL Plešivec SK.\n\nDnes sledujeme rokovanie našich 9 poslancov obecného zastupiteľstva, prezentáciu prítomných a priebeh hlasovaní v jednotlivých bodoch programu.`
   );
   const prompterBoxRef = useRef(null);
-
-  // FFmpeg & NGINX Configurator
-  const [fbStreamKey, setFbStreamKey] = useState('SEM-VLOZTE-STREAM-KEY-FB-STRANKY');
-  const [encoder, setEncoder] = useState('nvenc');
-  const [copiedCode, setCopiedCode] = useState(false);
 
   const canvasRef = useRef(null);
   const monitorBoxRef = useRef(null);
@@ -171,16 +167,21 @@ export default function TvPlMatrixStudio() {
     return () => cancelAnimationFrame(animId);
   }, [prompterPlaying, prompterSpeed]);
 
+  const diskVideoUrlRef = useRef(null);
+  diskVideoUrlRef.current = diskVideoUrl;
+  const latestRecordingRef = useRef(null);
+  latestRecordingRef.current = latestRecording;
+
   useEffect(() => {
     return () => {
       if (cameraStreamRef.current) {
         cameraStreamRef.current.getTracks().forEach((t) => t.stop());
       }
-      if (diskVideoUrl) URL.revokeObjectURL(diskVideoUrl);
-      if (latestRecording?.url) URL.revokeObjectURL(latestRecording.url);
+      if (diskVideoUrlRef.current) URL.revokeObjectURL(diskVideoUrlRef.current);
+      if (latestRecordingRef.current?.url) URL.revokeObjectURL(latestRecordingRef.current.url);
       stopCensorshipBeep();
     };
-  }, [diskVideoUrl, latestRecording]);
+  }, []);
 
   const activateCamera = useCallback(async (facingMode = 'user') => {
     setCameraError(null);
@@ -207,10 +208,24 @@ export default function TvPlMatrixStudio() {
   const handleVideoFileChange = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    setCameraError(null);
     if (diskVideoUrl) URL.revokeObjectURL(diskVideoUrl);
+    setDiskVideoPlaying(true);
+    setDiskVideoName(file.name);
     setDiskVideoUrl(URL.createObjectURL(file));
     setSource('disk_video');
     e.target.value = '';
+  };
+
+  const toggleDiskVideoPlay = () => {
+    const vid = diskVideoRef.current;
+    if (!vid) return;
+    if (vid.paused) {
+      vid.play().then(() => setDiskVideoPlaying(true)).catch(() => {});
+    } else {
+      vid.pause();
+      setDiskVideoPlaying(false);
+    }
   };
 
   const handleStartRecording = () => {
@@ -257,19 +272,23 @@ export default function TvPlMatrixStudio() {
       ? ozSession.agendaItems
       : OFFICIAL_OZ_AGENDA_2026_11_18;
 
-  const codecFlag =
-    encoder === 'nvenc'
-      ? '-c:v h264_nvenc -preset p4'
-      : '-c:v libx264 -preset ultrafast -tune zerolatency';
-
-  const ffmpegCommand = `ffmpeg -f dshow -rtbufsize 512M -i video="Integrated Camera":audio="Microphone Array" \\\n  -i "C:/assets/tv_pl_logo.png" -i "C:/assets/erb_plesivec.png" \\\n  -filter_complex "[0:v][1:v]overlay=20:20[tmp];[tmp][2:v]overlay=main_w-overlay_w-20:20" \\\n  ${codecFlag} -b:v 6000k -maxrate 6500k -bufsize 12000k -g 60 -pix_fmt yuv420p \\\n  -c:a aac -b:a 128k -ar 44100 -f flv "rtmps://live-api-s.facebook.com:443/rtmp/${
-    fbStreamKey.trim() || 'VLOZTE_STREAM_KEY'
-  }"`;
-
   return (
     <div className="max-w-6xl mx-auto space-y-5">
-      <video ref={cameraVideoRef} muted playsInline className="hidden" />
-      <video ref={diskVideoRef} src={diskVideoUrl || undefined} loop autoPlay playsInline className="hidden" />
+      <video ref={cameraVideoRef} muted playsInline className="w-px h-px opacity-0 pointer-events-none absolute -z-10" />
+      <video
+        ref={diskVideoRef}
+        src={diskVideoUrl || undefined}
+        loop
+        muted={diskVideoMuted}
+        preload="auto"
+        autoPlay
+        playsInline
+        onCanPlay={() => {
+          diskVideoRef.current?.play().then(() => setDiskVideoPlaying(true)).catch(() => {});
+        }}
+        onError={() => setCameraError('Nepodarilo sa načítať vybrané video.')}
+        className="w-px h-px opacity-0 pointer-events-none absolute -z-10"
+      />
       <input ref={fileInputRef} type="file" accept="video/*" onChange={handleVideoFileChange} className="hidden" />
 
       {/* Header */}
@@ -684,7 +703,7 @@ export default function TvPlMatrixStudio() {
         </div>
       </section>
 
-      {/* Teleprompter + FFmpeg */}
+      {/* Teleprompter + Studio Overlay & Video Controls */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
@@ -737,41 +756,57 @@ export default function TvPlMatrixStudio() {
         </div>
 
         <div className="bg-neutral-900 border border-neutral-800 rounded-xl p-4 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-bold text-white">FFmpeg RTMPS Generátor</span>
+          <span className="text-xs font-bold text-white block">Vodoznaky & Video súbor</span>
+          <div className="grid grid-cols-2 gap-2 text-xs">
             <button
               type="button"
-              onClick={() => {
-                navigator.clipboard.writeText(ffmpegCommand).catch(() => {});
-                setCopiedCode(true);
-                setTimeout(() => setCopiedCode(false), 1800);
-              }}
-              className="px-2.5 py-1 rounded bg-slate-800 text-slate-200 text-xs flex items-center gap-1"
+              onClick={() => setWatermarks((w) => ({ ...w, showTvLogo: !w.showTvLogo }))}
+              className={`py-2 px-3 rounded-lg border font-semibold ${
+                watermarks.showTvLogo
+                  ? 'bg-rose-600/20 border-rose-500 text-rose-200'
+                  : 'bg-slate-950 border-slate-800 text-slate-400'
+              }`}
             >
-              {copiedCode ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} />}
-              {copiedCode ? 'Skopírované' : 'Kopírovať'}
+              Logo TV PL: {watermarks.showTvLogo ? 'ZAP' : 'VYP'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setWatermarks((w) => ({ ...w, showMunicipalCrest: !w.showMunicipalCrest }))}
+              className={`py-2 px-3 rounded-lg border font-semibold ${
+                watermarks.showMunicipalCrest
+                  ? 'bg-rose-600/20 border-rose-500 text-rose-200'
+                  : 'bg-slate-950 border-slate-800 text-slate-400'
+              }`}
+            >
+              Erb Plešivec: {watermarks.showMunicipalCrest ? 'ZAP' : 'VYP'}
             </button>
           </div>
-          <div className="grid grid-cols-2 gap-2 text-xs">
-            <select
-              value={encoder}
-              onChange={(e) => setEncoder(e.target.value)}
-              className="bg-slate-950 border border-slate-800 rounded px-2.5 py-1.5 text-slate-200"
-            >
-              <option value="nvenc">NVIDIA NVENC</option>
-              <option value="cpu">CPU libx264</option>
-            </select>
-            <input
-              type="text"
-              value={fbStreamKey}
-              onChange={(e) => setFbStreamKey(e.target.value)}
-              placeholder="Facebook Stream Key"
-              className="bg-slate-950 border border-slate-800 rounded px-2.5 py-1.5 text-emerald-300 font-mono"
-            />
-          </div>
-          <pre className="bg-black border border-slate-800 rounded-lg p-3 text-[11px] text-rose-300 font-mono overflow-x-auto whitespace-pre-wrap">
-            {ffmpegCommand}
-          </pre>
+          {diskVideoUrl ? (
+            <div className="bg-slate-950 border border-slate-800 rounded-lg p-3 space-y-2">
+              <p className="text-xs text-slate-300 truncate">Prehrávaný súbor: {diskVideoName}</p>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={toggleDiskVideoPlay}
+                  className="flex-1 py-1.5 px-3 rounded bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold flex items-center justify-center gap-1"
+                >
+                  {diskVideoPlaying ? <Pause size={12} /> : <Play size={12} />}
+                  {diskVideoPlaying ? 'Pozastaviť video' : 'Prehrať video'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDiskVideoMuted((m) => !m)}
+                  className="flex-1 py-1.5 px-3 rounded bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold"
+                >
+                  Zvuk: {diskVideoMuted ? 'STLMENÝ' : 'ZAPNUTÝ'}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <p className="text-xs text-slate-400 leading-relaxed">
+              Vyberte video súbor z disku v hornej lište pre plynulé prehrávanie a záznam priamo v obraze vysielania.
+            </p>
+          )}
         </div>
       </div>
     </div>

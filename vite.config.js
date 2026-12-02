@@ -5,6 +5,10 @@ import { defineConfig } from 'vite'
 // https://vite.dev/config/
 export default defineConfig({
   logLevel: 'error',
+  build: {
+    sourcemap: false,
+    minify: 'esbuild',
+  },
   server: {
     host: '0.0.0.0',
     port: 3000,

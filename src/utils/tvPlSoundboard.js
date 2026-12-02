@@ -9,7 +9,7 @@ let activeBeepGain = null;
 
 export function getAudioContext() {
   if (!sharedAudioCtx || sharedAudioCtx.state === 'closed') {
-    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    const AudioContextClass = window.AudioContext || window['webkitAudioContext'];
     sharedAudioCtx = new AudioContextClass();
   }
   if (sharedAudioCtx.state === 'suspended') {
